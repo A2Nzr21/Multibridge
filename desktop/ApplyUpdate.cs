@@ -25,8 +25,6 @@ sealed class UpdateFiles : IDisposable {
         uint creation, uint flags, IntPtr template);
     [DllImport("kernel32.dll")]
     static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
-    [DllImport("kernel32.dll")]
-    static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte data, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder name, int length, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
@@ -66,7 +64,7 @@ sealed class UpdateFiles : IDisposable {
         Require(current.Length == 3 && folder == Path.GetFullPath(folder));
         foreach (string part in folder.Substring(current.Length).Split('\\')) {
             current = Path.Combine(current, part);
-            // ReplaceFile opens the destination directory for writes. Keep
+            // Transactional renames need directory write access. Keep
             // delete/rename denied there, and deny writes on every ancestor.
             var share = writable && current == folder ? FileShare.ReadWrite : FileShare.Read;
             var handle = CreateFile(current, 0x81, share, IntPtr.Zero, 3,
@@ -93,15 +91,6 @@ sealed class UpdateFiles : IDisposable {
 
     static string Id(Info info) { return String.Format("{0:X8}{1:X8}{2:X8}", info.Volume, info.IndexHigh, info.IndexLow); }
 
-    public static void RemoveCopy(string path, string owned) {
-        // DELETE | FILE_READ_ATTRIBUTES; never delete via a second path lookup.
-        using (var handle = CreateFile(path, 0x10080, FileShare.None, IntPtr.Zero, 3, OpenReparsePoint, IntPtr.Zero)) {
-            Require(owned == Id(Inspect(handle, path, false)));
-            byte remove = 1;
-            Require(SetFileInformationByHandle(handle, 4, ref remove, 1));
-        }
-    }
-
     public static Mutex Gate(string path) {
         using (var input = new MemoryStream(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))
             return new Mutex(false, @"Global\MultiBridge-V2-" + Hash(input));
@@ -110,7 +99,7 @@ sealed class UpdateFiles : IDisposable {
     public void Dispose() { foreach (var handle in directories) handle.Dispose(); }
 }
 
-static class ApplyUpdate {
+static partial class ApplyUpdate {
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(IntPtr process, int kind, [Out] IntPtr[] data, int size, out int used);
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
@@ -139,7 +128,7 @@ static class ApplyUpdate {
 
     static string Text(BinaryReader input, int max) { return Encoding.ASCII.GetString(Bytes(input, max)); }
 
-    static void Apply(Process parent, BinaryReader input, Stream output, CancellationTokenSource deadline) {
+    static int Apply(Process parent, BinaryReader input, Stream output, CancellationTokenSource deadline) {
         string target = UpdateFiles.Image(parent);
         var installed = typeof(ApplyUpdate).Assembly.GetName().Version;
         UpdateFiles.Require(Path.GetFileName(target) == Release.AssetName &&
@@ -175,7 +164,7 @@ static class ApplyUpdate {
                     deadline.CancelAfter(Timeout.Infinite);
                     UpdateFiles.Require(parent.WaitForExit(10000) && parent.ExitCode == 0);
                 }
-                Replace(target, identity, originalHash, payload, release);
+                return Replace(target, identity, originalHash, payload, release);
             }
         }
     }
@@ -184,40 +173,121 @@ static class ApplyUpdate {
         UpdateFiles.Require(UpdateFiles.Identity(file, path) == identity && UpdateFiles.Hash(file) == hash);
     }
 
-    static void Replace(string target, string identity, string hash, FileStream payload, Release release) {
-        string prefix = target + "." + Guid.NewGuid().ToString("N");
-        string temp = prefix + ".tmp", backup = prefix + ".bak";
+    // KTM handles are closed by CloseHandle. No ordinary filesystem writes
+    // are attempted if the volume or Windows build lacks transactional NTFS.
+    [DllImport("KtmW32.dll")]
+    static extern SafeFileHandle CreateTransaction(IntPtr security, IntPtr id, uint options,
+        uint isolation, uint flags, uint timeout, IntPtr description);
+    [DllImport("KtmW32.dll")] static extern bool CommitTransaction(SafeFileHandle tx);
+    [DllImport("KtmW32.dll")] static extern bool RollbackTransaction(SafeFileHandle tx);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileTransacted(string path, uint access, FileShare share,
+        IntPtr security, uint creation, uint flags, IntPtr template, SafeFileHandle tx, IntPtr mini, IntPtr extended);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool MoveFileTransacted(string from, string to, IntPtr progress, IntPtr data,
+        uint flags, SafeFileHandle tx);
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern bool GetVolumeInformationByHandleW(SafeFileHandle file, IntPtr label, uint capacity,
+        IntPtr serial, IntPtr component, out uint flags, StringBuilder system, uint length);
+
+    static partial void VolumeCapabilities(string target, ref uint flags);
+
+    static void RequireTransactions(FileStream file, string target) {
+        var system = new StringBuilder(32);
+        uint flags;
+        UpdateFiles.Require(GetVolumeInformationByHandleW(file.SafeFileHandle, IntPtr.Zero, 0,
+            IntPtr.Zero, IntPtr.Zero, out flags, system, (uint)system.Capacity));
+        VolumeCapabilities(target, ref flags);
+        UpdateFiles.Require(system.ToString() == "NTFS" && (flags & 0x00200000) != 0); // FILE_SUPPORTS_TRANSACTIONS
+    }
+
+    static FileStream OpenInTransaction(SafeFileHandle tx, string path, bool create) {
+        // Take writer isolation even for reads. CREATE_NEW or OPEN_EXISTING,
+        // FILE_FLAG_OPEN_REPARSE_POINT, no sharing and no truncation.
+        var handle = CreateFileTransacted(path, 0xC0000000, FileShare.None, IntPtr.Zero,
+            create ? 1u : 3u, 0x00200000, IntPtr.Zero, tx, IntPtr.Zero, IntPtr.Zero);
+        try {
+            UpdateFiles.Require(!handle.IsInvalid);
+            return new FileStream(handle, FileAccess.ReadWrite);
+        } catch { handle.Dispose(); throw; }
+    }
+
+    static void Move(SafeFileHandle tx, string from, string to) {
+        // Neither COPY_ALLOWED nor REPLACE_EXISTING: both destinations must be free.
+        UpdateFiles.Require(MoveFileTransacted(from, to, IntPtr.Zero, IntPtr.Zero, 0, tx));
+    }
+
+    static partial void Boundary(string phase, SafeFileHandle tx, string target, string temp, string backup);
+
+    static int Replace(string target, string identity, string hash, FileStream payload, Release release) {
         using (var gate = UpdateFiles.Gate(target)) {
             UpdateFiles.Require(gate.WaitOne(0));
-            string owned = null;
             try {
-                using (var copy = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)) {
-                    owned = UpdateFiles.Identity(copy, temp);
+                using (var file = UpdateFiles.Read(target, FileShare.None)) {
+                    CheckOriginal(file, target, identity, hash);
+                    RequireTransactions(file, target);
+                }
+                return Install(target, identity, hash, payload, release);
+            } finally { gate.ReleaseMutex(); }
+        }
+    }
+
+    static int Install(string target, string identity, string hash, FileStream payload, Release release) {
+        string prefix = target + "." + Guid.NewGuid().ToString("N");
+        string temp = prefix + ".tmp", backup = prefix + ".bak";
+        Boundary("start", null, target, temp, backup);
+        using (var tx = CreateTransaction(IntPtr.Zero, IntPtr.Zero, 0, 0, 0, 30000, IntPtr.Zero)) {
+            UpdateFiles.Require(!tx.IsInvalid);
+            bool committed = false;
+            try {
+                string approved;
+                using (var copy = OpenInTransaction(tx, temp, true)) {
+                    approved = UpdateFiles.Identity(copy, temp);
                     payload.Position = 0;
                     payload.CopyTo(copy);
                     copy.Flush(true);
                     release.VerifyAsset(copy);
-                    UpdateFiles.Require(!File.Exists(backup));
-                    // Every CLI/GUI instance holds its image open until process
-                    // teardown. Require exclusive access immediately before swap.
-                    using (var file = UpdateFiles.Read(target, FileShare.None)) CheckOriginal(file, target, identity, hash);
                 }
-                try { File.Replace(temp, target, backup); }
-                catch (IOException) {
-                    // ReplaceFile can leave the old file under the backup name
-                    // if the second move fails. Never overwrite a new occupant.
-                    if (!File.Exists(target) && File.Exists(backup)) {
-                        using (var old = UpdateFiles.Read(backup, FileShare.None)) CheckOriginal(old, backup, identity, hash);
-                        File.Move(backup, target);
-                    }
-                    throw;
+                using (var file = OpenInTransaction(tx, target, false)) CheckOriginal(file, target, identity, hash);
+                Boundary("prepared", tx, target, temp, backup);
+                Move(tx, target, backup);
+                Boundary("moved", tx, target, temp, backup);
+                Move(tx, temp, target);
+                Boundary("paired", tx, target, temp, backup);
+                // Verify both destinations in the private view and keep both
+                // exclusive handles open across synchronous commit.
+                using (var old = OpenInTransaction(tx, backup, false))
+                using (var next = OpenInTransaction(tx, target, false)) {
+                    CheckOriginal(old, backup, identity, hash);
+                    CheckApproved(next, target, approved, release);
+                    Boundary("verified", tx, target, temp, backup);
+                    committed = CommitTransaction(tx);
+                    UpdateFiles.Require(committed);
                 }
-                owned = null;
-            } finally {
-                gate.ReleaseMutex();
-                if (owned != null && File.Exists(temp)) UpdateFiles.RemoveCopy(temp, owned);
+                Boundary("committed", tx, target, temp, backup);
+                using (var old = UpdateFiles.Read(backup, FileShare.Read))
+                using (var next = UpdateFiles.Read(target, FileShare.Read)) {
+                    CheckOriginal(old, backup, identity, hash);
+                    CheckApproved(next, target, approved, release);
+                }
+                Boundary("checked", tx, target, temp, backup);
+                return 0;
+            } catch (Exception) {
+                // A committed pair must never be undone with unprotected moves.
+                if (committed) return 3;
+                try {
+                    Boundary("rollback", tx, target, temp, backup);
+                    if (!RollbackTransaction(tx)) return 2;
+                    using (var old = UpdateFiles.Read(target, FileShare.Read)) CheckOriginal(old, target, identity, hash);
+                    return 1;
+                } catch (Exception) { return 2; } // Abort or original cannot be confirmed.
             }
         }
+    }
+
+    static void CheckApproved(FileStream next, string target, string approved, Release release) {
+        UpdateFiles.Require(UpdateFiles.Identity(next, target) == approved);
+        release.VerifyAsset(next);
     }
 
     public static int Main(string[] args) {
@@ -228,8 +298,7 @@ static class ApplyUpdate {
             using (var output = Console.OpenStandardOutput())
             using (var deadline = new CancellationTokenSource(15000))
             using (deadline.Token.Register(() => Environment.Exit(1))) {
-                Apply(parent, input, output, deadline);
-                return 0;
+                return Apply(parent, input, output, deadline);
             }
         } catch (Exception) { return 1; }
     }

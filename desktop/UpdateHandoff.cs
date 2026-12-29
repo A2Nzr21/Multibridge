@@ -7,10 +7,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-sealed class UpdateHandoff {
+sealed partial class UpdateHandoff {
     // Lifetime is the process, not the form. File sharing also covers other
     // sessions and aliases of the same executable. Serialize registration with
-    // the final identity check and ReplaceFile under the same per-path mutex.
+    // the install transaction under the same per-path mutex.
     static FileStream instance;
     readonly string helper;
     public UpdateHandoff(string runtime) { helper = Path.Combine(runtime, "ApplyUpdate.exe"); }
@@ -18,17 +18,14 @@ sealed class UpdateHandoff {
     public static void Register() {
         using (var self = Process.GetCurrentProcess()) {
             string target = UpdateFiles.Image(self);
-            try {
-                using (var gate = UpdateFiles.Gate(target)) {
-                    bool acquired;
-                    try { acquired = gate.WaitOne(3000); }
-                    catch (AbandonedMutexException) { acquired = true; }
-                    try { instance = File.OpenRead(target); }
-                    finally { if (acquired) gate.ReleaseMutex(); }
-                }
-            } catch (UnauthorizedAccessException) {
-                // A gate created by another Windows user may be inaccessible.
-                instance = File.OpenRead(target);
+            // Never start a bridge unregistered. An inaccessible gate or a
+            // timeout follows the launcher's existing CLI/GUI error path.
+            using (var gate = UpdateFiles.Gate(target)) {
+                try {
+                    if (!gate.WaitOne(3000)) throw new IOException("MultiBridge is busy. Try again shortly.");
+                } catch (AbandonedMutexException) { /* We now own the gate. */ }
+                try { instance = File.OpenRead(target); }
+                finally { gate.ReleaseMutex(); }
             }
         }
     }
@@ -114,6 +111,8 @@ sealed class UpdateHandoff {
         }
     }
 
+    static partial void BeforeCommit(ref bool send);
+
     static bool Exchange(Process process, byte[] message) {
         using (var input = process.StandardInput.BaseStream)
         using (var reply = process.StandardOutput.BaseStream) {
@@ -128,6 +127,9 @@ sealed class UpdateHandoff {
                   catch (ObjectDisposedException) { return false; }
             });
             if (!ack.Wait(10000) || !ack.Result || process.HasExited) return false;
+            bool send = true;
+            BeforeCommit(ref send);
+            if (!send) return false;
             input.WriteByte(2);
             input.Flush();
             return true;
