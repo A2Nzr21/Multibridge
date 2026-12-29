@@ -102,24 +102,56 @@ static class Launcher {
         if (line.Result == null) throw new Exception("MultiBridge failed to start. " + error.Result);
         var match = Regex.Match(line.Result, @"^Multibridge listening at (http://127\.0\.0\.1:\d+/)$");
         if (!match.Success) throw new Exception("Unexpected control server address.");
+        string url = match.Groups[1].Value;
+        using (var updates = new UpdateSession(new ReleaseFeed(), Root, url))
         using (var window = new BridgeWindow()) {
+            Task monitor = updates.MonitorAsync(child.StandardOutput);
             window.Shown += async delegate {
-                try { await LoadPanel(window,match.Groups[1].Value); }
+                try { await LoadPanel(window, url, updates, child); }
                 catch (Exception e) {
+                    updates.Dispose();
                     if (window.IsDisposed) return;
                     MessageBox.Show(window,"Check the Microsoft Edge WebView2 Runtime.\n"+e.GetBaseException().Message,"MultiBridge");
                     Environment.ExitCode=1;window.Close();
                 }
             };
             child.SynchronizingObject = window;
-            child.Exited += delegate { if(!window.IsDisposed) { Environment.ExitCode=1; window.Close(); } };
+            child.Exited += delegate {
+                updates.Dispose();
+                if(!window.IsDisposed) { Environment.ExitCode=1; window.Close(); }
+            };
             child.EnableRaisingEvents = true;
             Application.Run(window);
+            if (monitor.IsFaulted) Environment.ExitCode = 1;
         }
         return Environment.ExitCode;
     }
 
-    static async Task LoadPanel(Form window,string url) {
+    static void BindUpdates(Form window, CoreWebView2 web, string url, UpdateSession updates, Process child) {
+        web.NavigationStarting += (s,e) => {
+            e.Cancel = e.Uri != url;
+            if (!e.Cancel) updates.PanelLoading();
+        };
+        web.ProcessFailed += (s,e) => updates.Dispose();
+        web.WebMessageReceived += (s,e) => {
+            if (window.IsDisposed || e.Source != url || web.Source != url) return;
+            if (child.HasExited) { updates.Dispose(); return; }
+            updates.Receive(e.Source, e.WebMessageAsJson);
+        };
+        Action publish = delegate {
+            if (window.IsDisposed) return;
+            try {
+                if (web.Source == url) updates.Publish(web.PostWebMessageAsString);
+            } catch (InvalidOperationException) { updates.Dispose(); }
+              catch (COMException) { updates.Dispose(); }
+        };
+        updates.Changed += delegate {
+            try { window.BeginInvoke(publish); }
+            catch (InvalidOperationException) { /* The form has closed. */ }
+        };
+    }
+
+    static async Task LoadPanel(Form window, string url, UpdateSession updates, Process child) {
         CoreWebView2Environment.SetLoaderDllFolderPath(runtime);
         var view = new WebView2 { Dock=DockStyle.Fill, DefaultBackgroundColor=window.BackColor };
         window.Controls.Add(view);
@@ -130,7 +162,7 @@ static class Launcher {
         web.Settings.AreDefaultContextMenusEnabled = false;
         web.Settings.AreBrowserAcceleratorKeysEnabled = false;
         web.Settings.AreDevToolsEnabled = false;
-        web.NavigationStarting += (s,e) => { e.Cancel = e.Uri != url; };
+        BindUpdates(window, web, url, updates, child);
         web.NewWindowRequested += (s,e) => { e.Handled=true; };
         var games = new GameWindows(runtime);
         bool scanning = false, again = false;

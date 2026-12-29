@@ -1,4 +1,20 @@
 export const strings = {
+  updateOffer: [
+    'Download version {version} now and install it when you close MultiBridge?',
+    'نسخه {version} رو الان دانلود کنیم تا موقع بستن MultiBridge نصب بشه؟',
+  ],
+  updateDownloading: ['Downloading version {version}…', 'داریم نسخه {version} رو دانلود می‌کنیم…'],
+  updateFailed: [
+    'Couldn’t download or verify version {version}. Try again?',
+    'دانلود یا بررسی نسخه {version} انجام نشد. دوباره امتحان کنیم؟',
+  ],
+  updateStaged: [
+    'Version {version} is ready. It will install when you close MultiBridge.',
+    'نسخه {version} آماده‌ست. موقع بستن MultiBridge نصب می‌شه.',
+  ],
+  updateNow: ['Update', 'به‌روزرسانی'],
+  updateLater: ['Later', 'بعداً'],
+  updateRetry: ['Retry', 'تلاش دوباره'],
   detected: ['Use this running game?', 'از این بازی در حال اجرا استفاده می‌کنی؟'],
   detectedMany: ['Which running game do you want to use?', 'کدام بازی در حال اجرا را می‌خواهی؟'],
   dismiss: ['Not now', 'فعلاً نه'],

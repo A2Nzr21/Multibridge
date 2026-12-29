@@ -12,8 +12,17 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
+def wait_for_motion(page, condition, timeout):
+    # wait_for_function uses eval, blocked by the panel's local content policy.
+    deadline = time.monotonic() + timeout / 1000
+    while not page.evaluate(condition):
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'Motion check timed out: {condition}')
+        page.evaluate('() => new Promise(resolve => requestAnimationFrame(resolve))')
+
+
 def snapshot(page, name):
-    page.wait_for_function('document.getAnimations().length === 0', timeout=3000)
+    wait_for_motion(page, 'document.getAnimations().length === 0', timeout=3000)
     if os.getenv('MB_PREVIEW'):
         page.screenshot(path=Path(os.environ['MB_PREVIEW']) / (name + '.png'), full_page=True)
 
@@ -43,7 +52,7 @@ def check_views(page):
     item('#run').hover(position={'x': 35, 'y': 15})
     assert item('#run').evaluate('e=>getComputedStyle(e).boxShadow!=="none" && !!e.style.getPropertyValue("--x")')
     page.mouse.down()
-    page.wait_for_function('new DOMMatrix(getComputedStyle(document.querySelector("#run")).transform).m42 >= 2', timeout=1500)
+    wait_for_motion(page, 'new DOMMatrix(getComputedStyle(document.querySelector("#run")).transform).m42 >= 2', timeout=1500)
     page.mouse.move(1, 1)
     page.mouse.up()
     page.evaluate('window.enters = 0; document.addEventListener("animationstart",e=>{if(e.animationName==="sweep") enters++})')
@@ -57,7 +66,7 @@ def check_views(page):
     state('starting')
     expect(item('#game')).to_be_hidden()
     expect(item('#runLabel')).to_have_text('Cancel')
-    page.wait_for_function('enters > 0', timeout=2000)
+    wait_for_motion(page, 'enters > 0', timeout=2000)
     state('waiting')
     expect(item('#sessionTitle')).to_have_text('Waiting for friends')
     expect(item('#copy')).to_have_css('flex-grow', '1')
@@ -144,9 +153,9 @@ def check_panel(page):
         document.addEventListener('transitionrun', e => motionEvents.push(e.propertyName));
     }''')
     item('[data-mode=client]').click()
-    page.wait_for_function("motionEvents.includes('transform')", timeout=2000)
+    wait_for_motion(page, "motionEvents.includes('transform')", timeout=2000)
     item('[data-mode=host]').click()
-    page.wait_for_function('document.getAnimations().length === 0', timeout=2000)
+    wait_for_motion(page, 'document.getAnimations().length === 0', timeout=2000)
     if os.getenv('MB_PREVIEW'):
         page.screenshot(path=Path(os.environ['MB_PREVIEW']) / 'host.png')
     page.emulate_media(reduced_motion='reduce')
@@ -158,13 +167,13 @@ def check_panel(page):
     item('#game').press('Enter')
     expect(item('#game')).to_have_value('Terraria')
     item('#network summary').click()
-    page.wait_for_function("motionEvents.includes('reveal')", timeout=2000)
+    wait_for_motion(page, "motionEvents.includes('reveal')", timeout=2000)
     item('#edit').click()
     expect(item('#ports')).to_have_value('tcp:7777')
     item('#ports').fill('tcp:49172,udp:49173')
     item('#copy').click()
     expect(item('#notice')).to_have_text('Copied')
-    page.wait_for_function("motionEvents.includes('confirm')", timeout=2000)
+    wait_for_motion(page, "motionEvents.includes('confirm')", timeout=2000)
     identity = item('#bridgeId').input_value()
     secret = item('#secret').input_value()
     assert identity and secret

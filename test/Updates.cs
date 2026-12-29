@@ -228,10 +228,198 @@ static class Updates {
         }
     }
 
+    const string Panel = "http://127.0.0.1:12345/";
+    sealed class Transfer {
+        public readonly TaskCompletionSource<string> Result = new TaskCompletionSource<string>();
+        public CancellationToken Token;
+        public IProgress<int> Progress;
+        readonly string path;
+        public Transfer(string stage) {
+            path = Path.Combine(stage, Guid.NewGuid().ToString("N") + ".partial");
+            File.WriteAllBytes(path, Bytes);
+        }
+        public string Complete() {
+            Result.SetResult(path); // Deliberately succeed even after cancellation.
+            return path;
+        }
+        public void Fail() {
+            File.Delete(path);
+            Result.SetException(new IOException("private detail"));
+        }
+    }
+
+    sealed class FakeFeed : IReleaseFeed, IDisposable {
+        public readonly Release Offer = Verify(Manifest);
+        public readonly List<Transfer> Downloads = new List<Transfer>();
+        public readonly TaskCompletionSource<Release> Check = new TaskCompletionSource<Release>();
+        public int Checks;
+        public bool Disposed;
+        public CancellationToken Checking;
+        public void Dispose() { Disposed = true; }
+        public Task<Release> CheckAsync(CancellationToken token) {
+            Checking = token;
+            Checks++;
+            return Check.Task;
+        }
+        public Task<string> DownloadAsync(Release release, string stage, IProgress<int> progress, CancellationToken token) {
+            if (release != Offer || token.IsCancellationRequested) throw new Exception("wrong approval");
+            var transfer = new Transfer(stage) { Progress = progress, Token = token };
+            Downloads.Add(transfer);
+            return transfer.Result.Task;
+        }
+    }
+
+    static string Display(UpdateSession session) {
+        string display = null;
+        session.Publish(value => display = value);
+        return display;
+    }
+    static void Notify(UpdateSession session, FakeFeed feed) {
+        session.SetIdle(true);
+        Assert(feed.Checks == 0, "no check without panel");
+        session.Handle("ready");
+        feed.Check.SetResult(feed.Offer);
+        session.Handle("update");
+        Assert(feed.Downloads.Count == 0 && Display(session) == "update:offer:2.0.1:0", "approval requires displayed offer");
+    }
+
+    static void Consent(string root) {
+        var feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            session.Receive(Panel + "other", "\"ready\"");
+            session.SetIdle(true);
+            Assert(feed.Checks == 0, "untrusted ready");
+            session.SetIdle(false);
+            session.Receive(Panel, "\"ready\"");
+            foreach (var state in new[] { "starting", "waiting", "running", "starting", "unknown", "stopped " }) {
+                session.Record("MB_STATE:" + state);
+                session.Handle("update");
+                Assert(feed.Checks == 0 && feed.Downloads.Count == 0, "busy or unknown " + state);
+            }
+            session.Record("MB_STATE:stopped");
+            feed.Check.SetResult(feed.Offer);
+            Assert(Display(session) == "update:offer:2.0.1:0", "disconnected shows version only");
+            foreach (var source in new[] { Panel + "?x", Panel + "path", "http://localhost:12345/", "http://127.0.0.1:12346/", null })
+                session.Receive(source, "\"update\"");
+            foreach (var message in new[] { "update", "\"UPDATE\"", "\"update:2.0.2\"", "{\"action\":\"update\"}" })
+                session.Receive(Panel, message);
+            session.PanelLoading();
+            session.Handle("update");
+            session.Handle("ready");
+            Assert(Display(session) == "update:offer:2.0.1:0" && feed.Downloads.Count == 0, "reload and bad origins do not approve");
+            session.Receive(Panel, "\"later\"");
+            session.PanelLoading();
+            session.Handle("ready");
+            session.SetIdle(false);
+            session.SetIdle(true);
+            session.Handle("update");
+            Assert(Display(session) == "update:hidden" && feed.Checks == 1 && feed.Downloads.Count == 0, "Later survives reload and play");
+            Assert(session.TakeApprovedOnExit() == null, "Later cannot install");
+        }
+        Assert(feed.Disposed, "feed owned by session");
+    }
+
+    static void Interruption(string root) {
+        var feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            session.Handle("ready");
+            session.SetIdle(true);
+            session.Receive(Panel, "\"cancel\""); // Panel lost its event stream while checking.
+            feed.Check.SetResult(feed.Offer);
+            Assert(feed.Checking.IsCancellationRequested && Display(session) == "update:hidden", "unavailable panel cancels check");
+        }
+        feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            Notify(session, feed);
+            session.Handle("cancel");
+            session.Handle("update");
+            Assert(feed.Downloads.Count == 0 && Display(session) == "update:hidden", "lost stream revokes displayed offer");
+            session.Handle("ready");
+            Assert(Display(session) == "update:offer:2.0.1:0", "restored stream resynchronizes offer");
+        }
+        feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            session.Handle("ready");
+            Assert(feed.Checks == 0, "initial unknown");
+            session.SetIdle(true);
+            session.SetIdle(false);
+            session.SetIdle(true);
+            feed.Check.SetResult(feed.Offer);
+            Assert(feed.Checking.IsCancellationRequested && feed.Checks == 1 && Display(session) == "update:hidden", "stale metadata ignored");
+        }
+        feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            Notify(session, feed);
+            session.Receive(Panel, "\"update\"");
+            session.Handle("update");
+            var first = feed.Downloads.Single();
+            first.Progress.Report(42);
+            session.PanelLoading();
+            session.Handle("ready");
+            Assert(Display(session) == "update:downloading:2.0.1:42", "reload retains progress");
+            session.Record("MB_STATE:starting");
+            Assert(first.Token.IsCancellationRequested && Display(session) == "update:hidden", "play aborts transfer");
+            session.Handle("update");
+            session.SetIdle(true);
+            Assert(feed.Downloads.Count == 1 && Display(session) == "update:offer:2.0.1:0", "ask again after play");
+            session.Handle("update");
+            string stale = first.Complete();
+            first.Progress.Report(100);
+            Assert(!File.Exists(stale) && Display(session) == "update:downloading:2.0.1:0", "late success and progress discarded");
+            feed.Downloads[1].Fail();
+            session.Handle("ready");
+            Assert(feed.Downloads.Count == 2 && Display(session) == "update:failed:2.0.1:0", "failure needs new click");
+            session.Handle("update");
+            var retry = feed.Downloads[2];
+            retry.Token.Register(() => retry.Complete());
+            session.Receive(Panel, "\"cancel\"");
+            session.Handle("update");
+            Assert(retry.Token.IsCancellationRequested && !File.Exists(retry.Result.Task.Result), "cancel invalidates before callback");
+            Assert(feed.Downloads.Count == 3 && session.TakeApprovedOnExit() == null, "canceled retry cannot install");
+        }
+    }
+
+    static async Task ExitCases(string root) {
+        foreach (var action in new[] { "cancel", "crash", "eof", "exit" }) {
+            var feed = new FakeFeed();
+            using (var session = new UpdateSession(feed, root, Panel)) {
+                Notify(session, feed);
+                session.Handle("update");
+                string path = feed.Downloads.Single().Complete();
+                session.SetIdle(false);
+                Assert(File.Exists(path) && Display(session) == "update:hidden", "playing preserves verified bytes");
+                session.SetIdle(true);
+                session.Handle("ready");
+                Assert(Display(session) == "update:staged:2.0.1:100", "ready on exit");
+                if (action == "cancel") session.Handle("cancel");
+                if (action == "crash") session.Dispose();
+                if (action == "eof") await session.MonitorAsync(new StringReader("MB_STATE:stopped\n"));
+                ApprovedUpdate result = session.TakeApprovedOnExit();
+                if (action == "exit") {
+                    Assert(result.Release == feed.Offer && result.Path == path && File.Exists(path), "only exact approved release handed off");
+                    File.Delete(path);
+                } else Assert(result == null && !File.Exists(path), "abandon " + action);
+                Assert(session.TakeApprovedOnExit() == null, "no replay");
+            }
+        }
+        var late = new FakeFeed();
+        using (var session = new UpdateSession(late, root, Panel)) {
+            Notify(session, late);
+            session.Handle("update");
+            await session.MonitorAsync(new StringReader(""));
+            var transfer = late.Downloads.Single();
+            Assert(transfer.Token.IsCancellationRequested && !File.Exists(transfer.Complete()), "loss cancels transfer and cleans late file");
+            Assert(session.TakeApprovedOnExit() == null, "no install after service loss");
+        }
+    }
+
     static async Task Run(string stage) {
         Verifier();
         await Checks();
         await Downloads(Directory.CreateDirectory(Path.Combine(stage, "stage")).FullName);
+        Consent(stage);
+        Interruption(stage);
+        await ExitCases(stage);
     }
 
     static int Main(string[] args) {

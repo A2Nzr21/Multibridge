@@ -36,8 +36,16 @@ function broadcast(obj) {
   for (const res of sse) send(res, obj);
 }
 const pushLog = (s) => broadcast({ type: 'log', line: s });
+let desktop = false;
+const stopping = new Set();
+function reportState() {
+  // The setup form can return before Windows has finished stopping a bridge.
+  if (!desktop || (state === 'stopped' && (child || stopping.size))) return;
+  console.log('MB_STATE:' + state);
+}
 function setState(s) {
   state = s;
+  reportState();
   broadcast({ type: 'state', state: s, mode: lastCfg ? lastCfg.mode : null });
 }
 
@@ -181,6 +189,7 @@ function stopBridge(silent) {
   if (child) {
     const p = child;
     child = null;
+    if (desktop) stopping.add(p);
     p.kill();
   }
   lastCfg = null;
@@ -241,12 +250,14 @@ function startBridge(input) {
   });
   p.on('error', (e) => {
     if (child === p) {
+      if (desktop && p.pid) stopping.add(p);
       child = null;
       pushLog('ERROR: ' + e.message);
       stopBridge();
     }
   });
   p.on('exit', (code) => {
+    if (stopping.delete(p) && state === 'stopped') reportState();
     if (child === p) {
       child = null;
       pushLog('bridge stopped (exit ' + code + ')');
@@ -306,6 +317,10 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.method === 'GET' && u === '/') {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    );
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(PAGE);
     return;
@@ -445,6 +460,8 @@ function startGui() {
     const url = 'http://127.0.0.1:' + server.address().port + '/';
     console.log('Multibridge listening at ' + url);
     if (process.env.MB_DESKTOP === '1') {
+      desktop = true;
+      reportState();
       process.stdin.on('end', () => {
         stopBridge();
         process.exit(0);

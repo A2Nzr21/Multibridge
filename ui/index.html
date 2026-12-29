@@ -18,6 +18,20 @@
         <button id="language" lang="fa">فارسی</button>
       </header>
       <section>
+        <div id="updates" role="group" aria-labelledby="updateStatus" hidden>
+          <div class="updateInfo">
+            <div id="updateStatus" role="status" tabindex="-1"></div>
+            <div id="updateTransfer" class="row" hidden>
+              <progress id="updateProgress" aria-labelledby="updateStatus" max="100"></progress>
+              <bdi id="updatePercent" dir="ltr"></bdi>
+            </div>
+          </div>
+          <div class="row">
+            <button id="updateNow"></button>
+            <button id="updateLater" data-text="updateLater"></button>
+            <button id="updateCancel" data-text="cancel" hidden></button>
+          </div>
+        </div>
         <div id="setup">
         <div class="switch roles" role="group" aria-label="Mode">
           <button data-mode="host" aria-pressed="true">

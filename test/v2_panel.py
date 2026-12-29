@@ -1,5 +1,6 @@
 """Isolated launch checks: ephemeral loopback, headless browser, fake WebView and clipboard."""
 
+import json
 import os
 import subprocess
 import unittest
@@ -16,6 +17,60 @@ if (process.argv[1] === 'restore') {
 }
 gui.server.listen(0, '127.0.0.1', () => console.log(gui.server.address().port));
 """
+
+RECORDS = r"""
+const { EventEmitter } = require('events');
+let child;
+require('child_process').spawn = () => child = Object.assign(new EventEmitter(), {
+  stdout: new EventEmitter(), stderr: new EventEmitter(), kill() { return true; }
+});
+process.stdin.resume = () => {}; // No launcher input pipe in this fixture.
+const gui = require('./gui');
+const { server } = gui._test;
+const listen = server.listen.bind(server);
+server.listen = (_, host, done) => listen(0, host, done);
+const lines = [];
+console.log = line => lines.push(line);
+server.once('listening', async () => {
+  const url = 'http://127.0.0.1:' + server.address().port + '/';
+  const post = (route, body = {}) => fetch(url + 'api/' + route, { method: 'POST', body: JSON.stringify(body) });
+  const start = (mode) => post('start', { mode, bridgeId: 'fixture', preset: true });
+  await start('host');
+  child.stdout.emit('data', Buffer.from('multibridge running\nCLIENT ping aa 3 Bob\n'));
+  await post('stop');
+  const premature = lines.at(-1) === 'MB_STATE:stopped';
+  child.emit('exit', 0);
+  await start('client');
+  child.stdout.emit('data', Buffer.from('heartbeat ok\nlink lost\n'));
+  child.emit('exit', 0);
+  const update = await post('update');
+  process.stdout.write(JSON.stringify({url, lines, premature, status: update.status}));
+  server.close();
+});
+gui.startGui();
+"""
+
+
+class RecordTests(unittest.TestCase):
+    def test_only_desktop_reports_bridge_lifetime_after_url(self):
+        for desktop in ('1', '0'):
+            with self.subTest(desktop=desktop):
+                fixture = subprocess.run(
+                    ['node', '-e', RECORDS], cwd=Path(__file__).resolve().parents[1],
+                    env={**os.environ, 'MB_DESKTOP': desktop}, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, text=True, timeout=10, check=True,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                )
+                result = json.loads(fixture.stdout)
+                self.assertEqual(result['status'], 404)
+                self.assertFalse(result['premature'])
+                expected = ['Multibridge listening at ' + result['url']]
+                if desktop == '1':
+                    expected += ['MB_STATE:' + state for state in (
+                        'stopped', 'starting', 'waiting', 'running', 'stopped',
+                        'starting', 'running', 'starting', 'stopped')]
+                self.assertEqual(result['lines'], expected)
+
 
 OBSERVE = """
 Object.defineProperty(navigator, 'clipboard', {value: {
@@ -74,7 +129,11 @@ class LaunchTests(unittest.TestCase):
         page.add_init_script(OBSERVE)
         if desktop:
             page.add_init_script('''window.chrome ??= {};
-                window.chrome.webview = Object.assign(new EventTarget(), {postMessage() {}});''')
+                window.sent = [];
+                window.chrome.webview = Object.assign(new EventTarget(), {
+                    postMessage(data) { if (data !== 'running-games') sent.push(data); }
+                });
+                window.receive = data => chrome.webview.dispatchEvent(new MessageEvent('message', {data}));''')
         if override:
             page.add_init_script(f"localStorage.setItem('mb.motionOverride', '{override}')")
         if rtl:
@@ -86,9 +145,80 @@ class LaunchTests(unittest.TestCase):
         return page
 
     def assert_no_intro(self, page):
-        page.wait_for_function('performance.now() > 1500')
+        # Playwright's wait_for_function uses eval, which the panel CSP disallows.
+        page.evaluate('() => new Promise(done => setTimeout(done, Math.max(0, 1501 - performance.now())))')
         self.assertEqual(page.evaluate('launch.count'), 0)
         expect(page.locator('#launchIntro')).to_have_count(0)
+
+    def test_keyboard_consent_and_retry(self):
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                page = self.open_panel(reduce=True, rtl=rtl)
+                self.assertEqual(page.evaluate('sent'), ['ready'])
+                notice = page.locator('#updates')
+                expect(notice).to_be_hidden()
+                page.evaluate("receive('update:offer:2.0.1:0')")
+                expect(notice.get_by_role('status')).to_contain_text('2.0.1')
+                expect(notice).to_contain_text('نصب' if rtl else 'install')
+                update = notice.get_by_role('button', name='به‌روزرسانی' if rtl else 'Update', exact=True)
+                later = notice.get_by_role('button', name='بعداً' if rtl else 'Later', exact=True)
+                cancel = notice.get_by_role('button', name='لغو' if rtl else 'Cancel', exact=True)
+                update.focus()
+                page.keyboard.press('Tab')
+                expect(later).to_be_focused()
+                page.keyboard.press('Space')
+                self.assertEqual(page.evaluate('sent'), ['ready', 'later'])
+                page.evaluate("receive('update:hidden')")
+                expect(notice).to_be_hidden()
+                page.reload()
+                expect(page.locator('#run')).to_be_enabled()
+                self.assertEqual(page.evaluate('sent'), ['ready'])
+                expect(notice).to_be_hidden()
+                page.evaluate("receive('update:offer:2.0.1:0')")
+                update.press('Enter')
+                page.evaluate("receive('update:downloading:2.0.1:42')")
+                expect(notice.get_by_role('status')).to_be_focused()
+                page.keyboard.press('Tab')
+                expect(cancel).to_be_focused()
+                expect(notice.get_by_role('progressbar')).to_have_js_property('value', 42)
+                expect(notice).to_contain_text('42')
+                expect(cancel).to_be_visible()
+                page.evaluate("receive('update:failed:2.0.1:0')")
+                expect(page.locator('#run')).to_be_enabled()
+                self.assertEqual(page.evaluate('sent'), ['ready', 'update'])
+                notice.get_by_role('button', name='تلاش دوباره' if rtl else 'Retry').press('Space')
+                page.evaluate("receive('update:staged:2.0.1:100')")
+                expect(notice).to_contain_text('بستن' if rtl else 'close')
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+                cancel.press('Enter')
+                self.assertEqual(page.evaluate('sent'), ['ready', 'update', 'update', 'cancel'])
+                page.close()
+
+    def test_bridge_visibility_and_service_loss(self):
+        page = self.open_panel(reduce=True)
+        self.assertEqual(page.evaluate('sent'), ['ready'])
+        notice = page.locator('#updates')
+        page.evaluate("receive('update:offer:<b>1</b>:0')")
+        expect(notice).to_be_hidden()
+        page.evaluate("receive('update:offer:2.0.1:0')")
+        expect(notice).to_be_visible()
+        page.locator('#language').click()
+        expect(notice).to_contain_text('نصب')
+        for state in ('starting', 'waiting', 'running', 'starting', 'unknown'):
+            page.evaluate("""state => {
+                stream.onmessage({data: JSON.stringify({type:'state', state, mode:'client'})});
+                receive('update:offer:2.0.1:0');
+            }""", state)
+            expect(notice).to_be_hidden()
+        page.evaluate("stream.onmessage({data: JSON.stringify({type:'state', state:'stopped'})})")
+        page.evaluate("receive('update:downloading:2.0.1:42')")
+        expect(notice).to_be_visible()
+        page.evaluate("stream.onerror(); receive('update:offer:2.0.1:0'); stream.onopen()")
+        expect(notice).to_be_hidden()
+        self.assertEqual(page.evaluate('sent.at(-1)'), 'cancel')
+        page.evaluate("stream.onmessage({data: JSON.stringify({type:'state', state:'stopped'})})")
+        expect(notice).to_be_hidden()
+        self.assertEqual(page.evaluate('sent.at(-1)'), 'ready')
 
     def test_brand(self):
         page = self.open_panel()
@@ -107,7 +237,7 @@ class LaunchTests(unittest.TestCase):
             a.effect.getKeyframes().some(f => /rotate.*360deg/.test(f.transform))
         ).map(a => a.effect.getTiming().iterations)''')
         self.assertEqual(spins, [1])
-        page.wait_for_function('launch.end > launch.start', timeout=1800)
+        expect(intro).to_have_count(0, timeout=1800)
         duration_ms = page.evaluate('launch.end - launch.start')
         assert duration_ms <= 1500, duration_ms
         self.assertLessEqual(page.evaluate('launch.end'), 1500)
@@ -123,9 +253,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(page.evaluate('launch.count'), 1)
         page.reload()
         expect(page.locator('#run')).to_be_enabled()
-        page.wait_for_function('performance.now() > 1500')
-        intro_count_after_reload = page.evaluate('launch.count')
-        assert intro_count_after_reload == 0
+        self.assert_no_intro(page)
         page.goto(page.url)
         expect(page.locator('#run')).to_be_enabled()
         self.assert_no_intro(page)
@@ -150,7 +278,7 @@ class LaunchTests(unittest.TestCase):
         page = self.open_panel()
         expect(page.locator('#launchIntro')).to_be_visible(timeout=1200)
         page.evaluate('document.getAnimations().forEach(a => a.pause())')
-        page.wait_for_function('launch.end > launch.start', timeout=1800)
+        expect(page.locator('#launchIntro')).to_have_count(0, timeout=1800)
         self.assertLessEqual(page.evaluate('launch.end'), 1500)
 
     def test_skip_conditions_leave_setup_usable(self):

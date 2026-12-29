@@ -101,6 +101,46 @@ const tr = (k) => strings[k][lang === 'fa' ? 1 : 0],
   title = (g) => (g.id === 'custom' ? tr('custom') : g.title);
 const hosting = () => mode === 'host',
   active = () => state !== 'stopped';
+const desktop = window.chrome?.webview;
+const updateLabels = {
+  offer: 'updateOffer',
+  downloading: 'updateDownloading',
+  staged: 'updateStaged',
+  failed: 'updateFailed',
+};
+let updateView = null;
+function renderUpdate() {
+  const group = $('updates');
+  const focused = group.contains(document.activeElement);
+  group.hidden = !ready || active() || busy || !updateView;
+  if (group.hidden) {
+    if (focused && ready && !active() && !busy) $('game').focus();
+    return;
+  }
+  const { phase, version, percent } = updateView;
+  const message = tr(updateLabels[phase]).replace('{version}', `\u2066${version}\u2069`);
+  if ($('updateStatus').textContent !== message) $('updateStatus').textContent = message;
+  const choice = phase === 'offer' || phase === 'failed';
+  $('updateNow').textContent = tr(phase === 'failed' ? 'updateRetry' : 'updateNow');
+  $('updateNow').hidden = $('updateLater').hidden = !choice;
+  $('updateCancel').hidden = choice;
+  $('updateTransfer').hidden = phase !== 'downloading';
+  $('updateProgress').value = percent;
+  $('updatePercent').textContent = `${percent}%`;
+  if (focused && !group.contains(document.activeElement)) $('updateStatus').focus();
+}
+desktop?.addEventListener('message', ({ data }) => {
+  if (!ready || active() || typeof data !== 'string' || !data.startsWith('update:')) return;
+  const match = /^update:(offer|downloading|failed|staged):(\d{1,5}\.\d{1,5}\.\d{1,5}):(\d{1,2}|100)$/.exec(data);
+  updateView = match ? { phase: match[1], version: match[2], percent: Number(match[3]) } : null;
+  renderUpdate();
+});
+for (const [id, action] of [['updateNow', 'update'], ['updateLater', 'later'], ['updateCancel', 'cancel']]) {
+  $(id).onclick = (event) => {
+    if (!event.isTrusted || $('updates').hidden || $(id).hidden) return;
+    desktop.postMessage(action);
+  };
+}
 const ports = () => (game.id === 'custom' ? $('ports').value.trim() : game.ports);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const root = document.documentElement;
@@ -221,6 +261,7 @@ function render() {
   const locked = busy || active();
   for (const el of all('#setup input,#setup textarea,#setup button')) el.disabled = locked;
   renderSession();
+  renderUpdate();
   for (const b of all('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === mode);
   for (const b of all('[data-bind]')) b.setAttribute('aria-pressed', b.dataset.bind === bind);
   $('intro').textContent = tr(hosting() ? 'hosting' : 'joining');
@@ -522,6 +563,8 @@ function onEvent({ data }) {
   if (event.type === 'session') return resume(event);
   if (event.type === 'state') {
     if (ready && state === event.state && (!event.mode || event.mode === mode)) return;
+    const syncUpdates = !ready || (active() && event.state === 'stopped');
+    if (event.state !== 'stopped') updateView = null;
     ready = true;
     if (event.state === 'running') connectedBefore = true;
     if (event.state === 'stopped') {
@@ -542,6 +585,7 @@ function onEvent({ data }) {
     }
     state = event.state;
     render();
+    if (syncUpdates) desktop?.postMessage('ready');
   } else if (event.type === 'metrics') {
     if (state !== 'running') return;
     $('traffic').textContent =
@@ -616,6 +660,8 @@ try {
   events.onerror = () => {
     launchPending = false;
     ready = false;
+    updateView = null;
+    desktop?.postMessage('cancel');
     notice('unavailable');
     render();
   };

@@ -1,3 +1,4 @@
+#updates,
 #suggestions,
 #matches {
   display: flex;
@@ -5,6 +6,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+#updates,
 #suggestions {
   background: var(--panel);
   border-radius: var(--radius);
@@ -14,12 +16,25 @@
 #matches {
   flex: 1 1 auto;
 }
+#updates button,
 #suggestions button {
   font-size: 14px;
   padding: 6px 10px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+#updates .updateInfo {
+  flex: 1 1 17rem;
+  overflow-wrap: anywhere;
+}
+#updateProgress {
+  flex: 1;
+  accent-color: var(--ring);
+}
+#updatePercent {
+  font-variant-numeric: tabular-nums;
+}
+#updateNow,
 #matches button {
   color: var(--ring);
 }
