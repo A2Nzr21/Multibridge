@@ -1,0 +1,24 @@
+{
+  "name": "ard-multibridge",
+  "version": "1.3.0",
+  "description": "Single-process multi-port P2P TCP/UDP tunnel over Hyperswarm. Built for Sunshine/Moonlight and anything else that needs several ports at once.",
+  "license": "GPL-3.0-only",
+  "type": "commonjs",
+  "bin": {
+    "ard-multibridge": "multibridge.js"
+  },
+  "main": "multibridge.js",
+  "scripts": {
+    "start": "node multibridge.js gui",
+    "gui": "node multibridge.js gui",
+    "test": "node _selftest.js",
+    "test:unit": "node --test test/*.test.js lib/invite.test.js",
+    "test:vlan": "node _vlantest.js",
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "hyperswarm": "^4.11.7",
+    "multiplex": "^6.7.0",
+    "pump": "^3.0.3"
+  }
+}

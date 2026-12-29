@@ -1,0 +1,137 @@
+[
+  {
+    "id": "preset",
+    "title": "Sunshine — game streaming (Moonlight)",
+    "ports": ""
+  },
+  {
+    "id": "minecraft",
+    "title": "Minecraft (Java + Bedrock)",
+    "ports": "tcp:25565,udp:25565,udp:19132"
+  },
+  {
+    "id": "terraria",
+    "title": "Terraria",
+    "ports": "tcp:7777"
+  },
+  {
+    "id": "starbound",
+    "title": "Starbound",
+    "ports": "tcp:21025"
+  },
+  {
+    "id": "factorio",
+    "title": "Factorio",
+    "ports": "udp:34197"
+  },
+  {
+    "id": "satisfactory",
+    "title": "Satisfactory",
+    "ports": "udp:7777,tcp:7777"
+  },
+  {
+    "id": "spaceengineers",
+    "title": "Space Engineers",
+    "ports": "udp:27016"
+  },
+  {
+    "id": "valheim",
+    "title": "Valheim",
+    "ports": "udp:2456,udp:2457"
+  },
+  {
+    "id": "7dtd",
+    "title": "7 Days to Die",
+    "ports": "tcp:26900,udp:26900,udp:26901,udp:26902"
+  },
+  {
+    "id": "ark",
+    "title": "ARK: Survival Evolved",
+    "ports": "udp:7777,udp:7778,udp:27015"
+  },
+  {
+    "id": "rust",
+    "title": "Rust",
+    "ports": "udp:28015"
+  },
+  {
+    "id": "palworld",
+    "title": "Palworld",
+    "ports": "udp:8211"
+  },
+  {
+    "id": "projectzomboid",
+    "title": "Project Zomboid",
+    "ports": "udp:16261,udp:16262"
+  },
+  {
+    "id": "dst",
+    "title": "Don't Starve Together",
+    "ports": "udp:10999,udp:11000"
+  },
+  {
+    "id": "enshrouded",
+    "title": "Enshrouded",
+    "ports": "udp:15636,udp:15637"
+  },
+  {
+    "id": "vrising",
+    "title": "V Rising",
+    "ports": "udp:9876,udp:9877"
+  },
+  {
+    "id": "theforest",
+    "title": "The Forest",
+    "ports": "udp:27015,udp:27016"
+  },
+  {
+    "id": "barotrauma",
+    "title": "Barotrauma",
+    "ports": "udp:27015"
+  },
+  {
+    "id": "cs2",
+    "title": "CS2 / Source (27015)",
+    "ports": "tcp:27015,udp:27015,udp:27020,udp:27005"
+  },
+  {
+    "id": "tf2",
+    "title": "Team Fortress 2",
+    "ports": "udp:27015,udp:27005,udp:27020"
+  },
+  {
+    "id": "gmod",
+    "title": "Garry's Mod",
+    "ports": "tcp:27015,udp:27015"
+  },
+  {
+    "id": "l4d2",
+    "title": "Left 4 Dead 2",
+    "ports": "udp:27015,udp:27005"
+  },
+  {
+    "id": "svencoop",
+    "title": "Sven Co-op",
+    "ports": "tcp:27015,udp:27015,udp:27005"
+  },
+  {
+    "id": "killingfloor2",
+    "title": "Killing Floor 2",
+    "ports": "udp:7777,udp:27015,udp:20560"
+  },
+  {
+    "id": "unturned",
+    "title": "Unturned",
+    "ports": "udp:27015,udp:27016,udp:27017"
+  },
+  {
+    "id": "assettocorsa",
+    "title": "Assetto Corsa",
+    "ports": "udp:9600,tcp:9600,tcp:8081"
+  },
+  {
+    "id": "custom",
+    "title": "Custom ports...",
+    "ports": ""
+  }
+]

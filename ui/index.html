@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>KTG MultiBridge</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <button class="mark" id="spin" aria-label="Spin logo"><img id="logo" src="logo.png" alt="" /></button>
+        <div class="brand">
+          <h1 dir="ltr">MultiBridge</h1>
+          <strong id="status" role="status">Disconnected</strong>
+        </div>
+        <button id="language" lang="fa">فارسی</button>
+      </header>
+      <section>
+        <div id="setup">
+        <div class="switch roles" role="group" aria-label="Mode">
+          <button data-mode="host" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="13" rx="2" />
+              <path d="M8 21h8m-4-4v4" />
+            </svg>
+            <span data-text="host">Host</span>
+          </button>
+          <button data-mode="client" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h13m-5-5 5 5-5 5" />
+            </svg>
+            <span data-text="join">Join</span>
+          </button>
+        </div>
+        <p id="intro"></p>
+        <div id="joinBox" hidden>
+          <label for="invite" data-text="invite">Friend's invite</label>
+          <div class="row">
+            <textarea rows="1" id="invite" spellcheck="false" dir="ltr" placeholder="MB1:…"></textarea
+            ><button id="paste" data-text="paste">Paste</button>
+          </div>
+        </div>
+        <aside id="suggestions" aria-live="polite" hidden>
+          <span id="question"></span>
+          <div id="matches"></div>
+          <button id="dismiss" data-text="dismiss">Not now</button>
+        </aside>
+        <div class="picker">
+          <label for="game" data-text="game">Game or app</label>
+          <input
+            id="game"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="games"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div id="games" role="listbox" hidden></div>
+        </div>
+        <div id="custom" hidden>
+          <label for="ports" data-text="ports">Custom ports</label
+          ><input dir="ltr" id="ports" maxlength="1024" placeholder="tcp:7777,udp:7778" />
+        </div>
+        <div class="fields">
+          <div>
+            <label for="bridgeId" dir="ltr">Bridge ID</label>
+            <div class="row">
+              <input id="bridgeId" dir="ltr" maxlength="256" spellcheck="false" /><button
+                id="gen"
+                data-text="gen"
+              >
+                Generate
+              </button>
+            </div>
+          </div>
+          <div>
+            <label for="secret" data-text="secret">Secret (optional)</label>
+            <div class="row">
+              <input type="password" dir="ltr" id="secret" maxlength="256" autocomplete="off" /><button
+                id="show"
+                data-text="show"
+              >
+                Show
+              </button>
+            </div>
+          </div>
+        </div>
+        <p id="noSecret" data-text="noSecret" hidden>Anyone with this ID can join.</p>
+        <details id="network">
+          <summary>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
+              <circle cx="9" cy="7" r="2.5" />
+              <circle cx="15" cy="17" r="2.5" />
+            </svg>
+            <span data-text="network">Network and ports</span>
+          </summary>
+          <div id="bindBox" hidden>
+            <div class="switch" role="group" aria-label="Network">
+              <button data-bind="local" data-text="local">This PC only</button
+              ><button data-bind="vlan" data-text="vlan">LAN IP</button
+              ><button data-bind="lan" data-text="lan">Whole LAN</button>
+            </div>
+            <div id="ipBox" hidden>
+              <label for="ip" data-text="ip">This PC's LAN IP</label><input dir="ltr" id="ip" />
+            </div>
+          </div>
+          <div class="row">
+            <code id="portList" dir="ltr"></code><button id="edit" data-text="edit">Edit ports</button>
+          </div>
+        </details>
+        </div>
+        <div id="session" hidden>
+          <div class="hero">
+            <div class="summary">
+              <div class="caption"><span id="roleName"></span><bdi id="sessionGame"></bdi></div>
+              <h2 id="sessionTitle"></h2>
+              <p id="sessionHint"></p>
+            </div>
+            <svg class="dial" viewBox="0 0 160 160" aria-hidden="true">
+              <circle cx="80" cy="80" r="76" stroke-dasharray="1 7" opacity=".5" />
+              <circle cx="80" cy="80" r="65" stroke-width="5" opacity=".13" />
+              <circle class="arc" cx="80" cy="80" r="65" pathLength="100" stroke-width="5" />
+              <circle class="core" cx="80" cy="80" r="54" />
+              <g class="linking"><path d="M72 65H57v30h15m16-30h15v30H88M70 80h20m-6-6 6 6-6 6"/></g>
+              <g class="waiting"><circle cx="73" cy="71" r="9"/><path d="M56 97q0-13 17-13t17 13M98 70v14m-7-7h14"/></g>
+              <path class="check" d="m60 80 14 14 27-29" pathLength="1" />
+              <path class="unknown" d="M80 62v22m0 12v1"/>
+            </svg>
+          </div>
+          <div id="destination" hidden>
+            <label for="command" id="instruction"></label>
+            <div class="row">
+              <input readonly dir="ltr" id="command" /><button id="copyCommand" data-text="copyCmd">Copy</button>
+            </div>
+          </div>
+          <div id="clients"></div>
+          <span id="traffic" dir="ltr"></span>
+        </div>
+        <p id="exposure" data-text="exposed" hidden></p>
+        <div class="row actions">
+          <button id="run" disabled><span id="runLabel">Start hosting</span></button>
+          <button id="copy">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="8" y="8" width="12" height="13" rx="2" />
+              <path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" />
+            </svg>
+            <span data-text="copy">Copy invite</span>
+          </button>
+        </div>
+        <div id="notice" role="status"></div>
+        <div id="manual" hidden>
+          <label for="copyText" data-text="manual">Select and copy</label
+          ><input readonly id="copyText" dir="ltr" />
+        </div>
+      </section>
+      <footer>
+        <details>
+          <summary>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5" /></svg>
+            <span data-text="log">Activity log</span>
+          </summary>
+          <pre id="log" dir="ltr"></pre>
+          <button id="clear" data-text="clear">Clear</button>
+        </details>
+        <button id="motion" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m-7 5h5m-3 5h5m3-12 9 7-9 7z"/></svg><span></span></button>
+      </footer>
+    </main>
+  </body>
+</html>
