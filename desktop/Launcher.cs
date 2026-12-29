@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 static class Launcher {
-    static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KTG", "MultiBridge");
+    static readonly string Root = UpdatePaths.Root;
     static string runtime;
     [DllImport("kernel32.dll")] static extern bool AttachConsole(uint id);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -76,6 +76,7 @@ static class Launcher {
         if (!gui) AttachConsole(uint.MaxValue);
         IntPtr job = CreateJobObject(IntPtr.Zero, null);
         try {
+            UpdateHandoff.Register();
             // x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION: LimitFlags at offset 16.
             byte[] limits = new byte[144];
             BitConverter.GetBytes(0x2000).CopyTo(limits,16); // KILL_ON_JOB_CLOSE
@@ -86,7 +87,7 @@ static class Launcher {
             using (var child = Start(gui ? new[]{"gui"} : args, gui, job)) {
                 if (!gui) return RunCli(child);
                 SetProcessDPIAware(); Application.EnableVisualStyles();
-                return ShowWindow(child);
+                return ShowWindow(child, job);
             }
         } catch (Exception e) {
             if (gui) MessageBox.Show(e.GetBaseException().Message,"MultiBridge",MessageBoxButtons.OK,MessageBoxIcon.Error);
@@ -95,7 +96,7 @@ static class Launcher {
         } finally { if (job != IntPtr.Zero) CloseHandle(job); }
     }
 
-    static int ShowWindow(Process child) {
+    static int ShowWindow(Process child, IntPtr job) {
         var error = child.StandardError.ReadToEndAsync();
         var line = child.StandardOutput.ReadLineAsync();
         if (!line.Wait(15000)) throw new Exception("MultiBridge took too long to start.");
@@ -105,7 +106,9 @@ static class Launcher {
         string url = match.Groups[1].Value;
         using (var updates = new UpdateSession(new ReleaseFeed(), Root, url))
         using (var window = new BridgeWindow()) {
-            Task monitor = updates.MonitorAsync(child.StandardOutput);
+            var monitor = updates.MonitorAsync(child.StandardOutput);
+            var reason = CloseReason.None;
+            window.FormClosed += (sender, e) => { reason = e.CloseReason; };
             window.Shown += async delegate {
                 try { await LoadPanel(window, url, updates, child); }
                 catch (Exception e) {
@@ -122,7 +125,13 @@ static class Launcher {
             };
             child.EnableRaisingEvents = true;
             Application.Run(window);
+            child.EnableRaisingEvents = false;
             if (monitor.IsFaulted) Environment.ExitCode = 1;
+            if (Environment.ExitCode == 0) {
+                using (var update = UpdateHandoff.Shutdown(reason, updates, child, monitor, job)) {
+                    if (update != null) new UpdateHandoff(runtime).Begin(update);
+                }
+            }
         }
         return Environment.ExitCode;
     }

@@ -42,12 +42,13 @@ sealed class UpdateSession : IDisposable {
         StartupCleanup = Task.Run(() => UpdateStage.Sweep(updates));
     }
 
-    public async Task MonitorAsync(TextReader output) {
+    public async Task<bool> MonitorAsync(TextReader output) {
         try {
             string line;
             while ((line = await output.ReadLineAsync().ConfigureAwait(false)) != null) Record(line);
-        } catch (IOException) { /* Lost the control service. */ }
-          catch (ObjectDisposedException) { /* Launcher is closing. */ }
+            return true;
+        } catch (IOException) { return false; }
+          catch (ObjectDisposedException) { return false; }
         finally { Dispose(); }
     }
 
