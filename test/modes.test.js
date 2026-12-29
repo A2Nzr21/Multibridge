@@ -7,12 +7,26 @@ const os = require('node:os');
 const path = require('node:path');
 const gui = require('../gui');
 
-function rejected(args) {
-  const r = spawnSync(process.execPath, [path.resolve(__dirname, '../multibridge.js'), ...args], {
+function runCli(args) {
+  return spawnSync(process.execPath, [path.resolve(__dirname, '../multibridge.js'), ...args], {
     encoding: 'utf8',
     timeout: 3000,
     windowsHide: true,
   });
+}
+
+test('CLI help banner matches the package product name and version', () => {
+  const { productName, version } = require('../package.json');
+  const result = runCli(['--help']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stdout.split(/\r?\n/, 1)[0],
+    `${productName} v${version} - single-process multi-port P2P tunnel`,
+  );
+});
+
+function rejected(args) {
+  const r = runCli(args);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /mode must be .*host.*client/i);
 }

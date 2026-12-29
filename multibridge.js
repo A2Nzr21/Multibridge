@@ -17,7 +17,8 @@ const vlan = require('./vlan');
 const { FrameDeframer, DatagramSender, StreamLimiter, StreamGate, UdpEndpointMap } = require('./lib/dgram');
 const { attachHeartbeat, serveControl } = require('./lib/heartbeat');
 
-const VERSION = '1.3.0';
+const { productName, version } = require('./package.json');
+const BANNER = `${productName} v${version}`;
 
 // Identify this PC to the other end. The heartbeat carries it percent-encoded
 // so the line format stays space-separated.
@@ -64,7 +65,7 @@ const bridge0 = argv[1];
 
 function usage(msg) {
   if (msg) console.error('error: ' + msg + '\n');
-  console.log(`KTG Multibridge v${VERSION} - single-process multi-port P2P tunnel
+  console.log(`${BANNER} - single-process multi-port P2P tunnel
 
 usage:
   node multibridge.js <host|client> <bridge-id> [options]
@@ -258,7 +259,7 @@ const err = (m) => log('ERROR', m);
 const ok = (m) => log('OK   ', m);
 const vlog = (m) => { if (VERBOSE) log('DEBUG', m); };
 
-console.log(`\n  KTG Multibridge v${VERSION}`);
+console.log(`\n  ${BANNER}`);
 console.log(`  mode      : ${MODE}`);
 console.log(`  bridge id : ${BRIDGE}`);
 console.log(`  secret    : ${SECRET ? 'set (fingerprint ' + crypto.createHash('sha256').update(SECRET).digest('hex').slice(0, 8) + ' — must match the other PC)' : '(none — anyone with the bridge id can connect)'}`);
