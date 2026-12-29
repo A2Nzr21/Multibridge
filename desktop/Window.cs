@@ -49,7 +49,7 @@ sealed class BridgeWindow : Form {
 
     public BridgeWindow() {
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-        Text = "KTG MultiBridge";
+        Text = Application.ProductName;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.None;

@@ -288,13 +288,21 @@ const server = http.createServer((req, res) => {
   res.setHeader('X-Frame-Options', 'DENY');
   const assets = new Map([
     ['/panel.js', 'text/javascript'],
+    ['/intro.js', 'text/javascript'],
     ['/strings.js', 'text/javascript'],
     ['/panel.css', 'text/css'],
     ['/games.json', 'application/json'],
   ]);
   if (req.method === 'GET' && assets.has(u)) {
-    res.writeHead(200, { 'content-type': assets.get(u) + '; charset=utf-8' });
-    res.end(fs.readFileSync(path.join(__dirname, 'ui', u.slice(1))));
+    fs.readFile(path.join(__dirname, 'ui', u.slice(1)), (error, data) => {
+      if (error) {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      res.writeHead(200, { 'content-type': assets.get(u) + '; charset=utf-8' });
+      res.end(data);
+    });
     return;
   }
   if (req.method === 'GET' && u === '/') {

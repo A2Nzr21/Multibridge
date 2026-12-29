@@ -107,9 +107,41 @@ header {
   display: block;
 }
 /* Only the source preview uses the padded master. */
-#logo[src='logo.png'] {
+#logo[src='logo.png'],
+#launchIntro img[src='logo.png'] {
   transform: scale(2.37) translateY(2.58%);
 }
+#launchIntro {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  background: #19191e;
+  color: #f5f5f8;
+  cursor: pointer;
+  animation: launchFade 1050ms ease-in forwards;
+}
+#launchIntro span {
+  width: min(112px, 32vw, 32vh);
+  aspect-ratio: 1;
+  filter: drop-shadow(0 0 24px #7044e399);
+  animation: launchTurn 720ms cubic-bezier(.35, 0, .18, 1);
+}
+#launchIntro img {
+  width: 100%;
+  display: block;
+}
+#launchIntro strong {
+  font-size: clamp(22px, 6vw, 32px);
+  letter-spacing: -.04em;
+  animation: launchTitle 320ms ease-out 300ms backwards;
+}
+@keyframes launchTurn { from { transform: rotateY(-360deg); } to { transform: rotateY(0deg); } }
+@keyframes launchTitle { from { opacity: 0; transform: translateY(6px); } }
+@keyframes launchFade { 75% { opacity: 1; } to { opacity: 0; } }
 h1 {
   margin: 0;
   font:

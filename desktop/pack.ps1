@@ -6,11 +6,25 @@ $forms = Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.WinForms.dll'
 Copy-Item $core,$forms,"$sdk\runtimes\win-x64\native\WebView2Loader.dll" $Stage
 Add-Type -AssemblyName System.Drawing,System.IO.Compression.FileSystem
 $work = Split-Path $Stage
+$package = Get-Content -LiteralPath "$Stage\package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($package.version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z' -or
+    $package.productName -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9 .-]*\z') {
+    throw 'Invalid package version or product name.'
+}
+$metadata = Join-Path $work 'AssemblyInfo.cs'
+@"
+using System.Reflection;
+[assembly: AssemblyTitle("$($package.productName)")]
+[assembly: AssemblyProduct("$($package.productName)")]
+[assembly: AssemblyVersion("$($package.version).0")]
+[assembly: AssemblyFileVersion("$($package.version).0")]
+[assembly: AssemblyInformationalVersion("$($package.version)")]
+"@ | Set-Content -LiteralPath $metadata -Encoding UTF8
 $icon = Join-Path $work 'app.ico'
 Add-Type -Path "$PSScriptRoot\Brand.cs" -ReferencedAssemblies System.Drawing
 [Brand]::Render("$Stage\logo.png", "$Stage\logo-mark.png", $icon)
 $zip = Join-Path $work 'app.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($Stage,$zip)
 $hash = (Get-FileHash $zip).Hash.Substring(0,24)
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ "/out:$Output" "/win32icon:$icon" "/resource:$zip,$hash" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/r:$core" "/r:$forms" "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Window.cs" "$PSScriptRoot\GameWindows.cs"
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ "/out:$Output" "/win32icon:$icon" "/resource:$zip,$hash" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/r:$core" "/r:$forms" $metadata "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Window.cs" "$PSScriptRoot\GameWindows.cs"
 exit $LASTEXITCODE

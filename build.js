@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-desktop-'));
-const output = path.resolve(process.env.MB_OUT || 'ard-multibridge.exe');
+const output = path.resolve(process.env.MB_OUT || 'MultiBridge-V2.exe');
 const stage = path.join(work, 'app');
 try {
   fs.mkdirSync(stage);
@@ -19,7 +19,7 @@ try {
     'lib',
     'ui',
   ];
-  for (const file of [...files, ...fs.readdirSync('.').filter((f) => /^logo-[a-z]+\.png$/.test(f))]) {
+  for (const file of files) {
     fs.cpSync(file, path.join(stage, file), {
       recursive: true,
       filter: (src) => !src.endsWith('.test.js'),

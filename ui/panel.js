@@ -497,8 +497,28 @@ async function resume(event) {
     if (sessionId === event.sessionId) notice('otherWindow');
   }
 }
+// Claim the window before loading optional assets, even if setup is restored or the import fails.
+function claimLaunch() {
+  if (!window.chrome?.webview) return false;
+  try {
+    if (sessionStorage.getItem('mb.launched')) return false;
+    sessionStorage.setItem('mb.launched', '1');
+    return !document.wasDiscarded && performance.getEntriesByType('navigation')[0]?.type === 'navigate';
+  } catch {
+    return false;
+  }
+}
+let launchPending = claimLaunch();
 function onEvent({ data }) {
   const event = JSON.parse(data);
+  if (launchPending && (event.type === 'state' || event.type === 'session')) {
+    launchPending = false;
+    if (event.type === 'state' && event.state === 'stopped') {
+      import('./intro.js')
+        .then(({ startIntro }) => startIntro(ready && !active() && root.classList.contains('motion')))
+        .catch(() => {}); // Optional artwork must never interrupt setup.
+    }
+  }
   if (event.type === 'session') return resume(event);
   if (event.type === 'state') {
     if (ready && state === event.state && (!event.mode || event.mode === mode)) return;
@@ -594,6 +614,7 @@ try {
     render();
   };
   events.onerror = () => {
+    launchPending = false;
     ready = false;
     notice('unavailable');
     render();
