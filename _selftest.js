@@ -6,6 +6,8 @@
 // servers (which stand in for the real services the host forwards to).
 const net = require('net');
 const dgram = require('dgram');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const createTestnet = require('hyperdht/testnet');
@@ -15,19 +17,16 @@ const EXE = process.env.MB_EXE || null; // set to test the packaged .exe instead
 const ID = 'selftest-' + Math.random().toString(36).slice(2);
 const NS_ID = 'selftest-ns-' + Math.random().toString(36).slice(2); // no-secret pair
 const SECRET = 'testsecret';
-const TCP_PORT = 48991, UDP_PORT = 48992;
-const ports = `tcp:${TCP_PORT},udp:${UDP_PORT}`;
 const kids = [];
 let testnet = null;
 
-const tcpEcho = net.createServer((s) => s.pipe(s)).listen(TCP_PORT, '127.0.0.1');
+const tcpEcho = net.createServer((s) => s.pipe(s));
 const udpEcho = dgram.createSocket('udp4');
 // Delayed echo so the multi-endpoint case can have both local endpoints
 // outstanding at once; a per-port single-stream client then misroutes one.
 udpEcho.on('message', (m, r) => setTimeout(() => {
   try { udpEcho.send(m, r.port, r.address); } catch {}
 }, 120));
-udpEcho.bind(UDP_PORT, '127.0.0.1');
 
 function spawnMB(tag, args) {
   const [cmd, cmdArgs] = EXE ? [EXE, args] : [process.execPath, [APP, ...args]];
@@ -42,7 +41,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function tcpRT(addr, msg, timeout = 1500) {
   return new Promise((resolve) => {
-    const s = net.connect(TCP_PORT, addr);
+    const s = net.connect(tcpEcho.address().port, addr);
     let got = '';
     const done = (ok) => { try { s.destroy(); } catch {} resolve(ok); };
     const t = setTimeout(() => done(false), timeout);
@@ -59,7 +58,7 @@ function udpRT(addr, msg, timeout = 1500) {
     const t = setTimeout(() => done(false), timeout);
     s.on('message', (d) => { if (String(d) === msg) { clearTimeout(t); done(true); } });
     s.on('error', () => { clearTimeout(t); done(false); });
-    s.send(msg, UDP_PORT, addr);
+    s.send(msg, udpEcho.address().port, addr);
   });
 }
 
@@ -72,7 +71,7 @@ function udpTagged(addr, tag, count = 5, timeout = 900) {
     s.on('error', () => {});
     let i = 0;
     const iv = setInterval(() => {
-      s.send(tag + '#' + i, UDP_PORT, addr);
+      s.send(tag + '#' + i, udpEcho.address().port, addr);
       if (++i >= count) clearInterval(iv);
     }, 20);
     setTimeout(() => { clearInterval(iv); try { s.close(); } catch {} resolve(got); }, timeout);
@@ -98,6 +97,11 @@ async function cleanup(code) {
 }
 
 (async () => {
+  const listeners = Promise.all([once(tcpEcho, 'listening'), once(udpEcho, 'listening')]);
+  tcpEcho.listen(0, '127.0.0.1');
+  udpEcho.bind(0, '127.0.0.1');
+  await listeners;
+  const ports = `tcp:${tcpEcho.address().port},udp:${udpEcho.address().port}`;
   console.log('spinning up isolated local DHT...');
   testnet = await createTestnet(3);
   const boot = testnet.bootstrap.map((b) => `${b.host}:${b.port}`).join(',');
@@ -147,7 +151,14 @@ async function cleanup(code) {
   while (Date.now() < pingDeadline && !hostSawClientPing) await wait(500);
   console.log((hostSawClientPing ? '  PASS' : '  FAIL') + ' host recorded a CLIENT ping');
 
-  spawnMB('friend', ['client', ID, '--ports', ports, '--secret', SECRET, '--bootstrap', boot, '--bind', '127.0.0.5']);
+  const friend = spawnMB('friend', ['client', ID, '--ports', ports, '--secret', SECRET, '--bootstrap', boot, '--bind', '127.0.0.5']);
+  // A local listener or outbound socket can precede host acceptance by several reconnects.
+  let friendReady = false;
+  const lines = createInterface({ input: friend.stdout });
+  lines.on('line', line => { if (line.includes('heartbeat ok')) friendReady = true; });
+  const friendDeadline = Date.now() + 150000;
+  while (!friendReady && friend.exitCode === null && Date.now() < friendDeadline) await wait(500);
+  console.log((friendReady ? '  PASS' : '  FAIL') + ' second client completed its handshake');
   const friendsOk = await retry(async () => {
     const replies = await Promise.all(['127.0.0.2', '127.0.0.5'].flatMap(addr => [
       tcpRT(addr, 'tcp-' + addr), udpRT(addr, 'udp-' + addr),
@@ -190,7 +201,7 @@ async function cleanup(code) {
   const nsTcpOk = await retry(() => tcpRT('127.0.0.4', 'hello-nosecret-' + Date.now()), 'TCP echo with NO secret');
   const nsUdpOk = await retry(() => udpRT('127.0.0.4', 'hello-nosecret-udp-' + Date.now()), 'UDP echo with NO secret');
 
-  await cleanup(tcpOk && udpOk && multiOk && friendsOk && hostSawClientPing && blocked && badRejected && nsTcpOk && nsUdpOk ? 0 : 1);
+  await cleanup(tcpOk && udpOk && multiOk && friendReady && friendsOk && hostSawClientPing && blocked && badRejected && nsTcpOk && nsUdpOk ? 0 : 1);
 })();
 
 process.on('SIGINT', () => cleanup(1));

@@ -100,6 +100,12 @@ function processSegment(seg) {
   handleLine(line);
 }
 
+function refreshHostState() {
+  if (lastCfg?.mode === 'host' && ![...clients.values()].some((client) => client.ev === 'ping')) {
+    setState('waiting');
+  }
+}
+
 function handleLine(line) {
   const cup = line.match(/^CLIENT up ([0-9a-f]+)$/);
   const cdown = line.match(/^CLIENT down ([0-9a-f]+)$/);
@@ -120,7 +126,7 @@ function handleLine(line) {
   if (cdown) {
     clients.delete(cdown[1]);
     broadcast({ type: 'client', ev: 'down', key: cdown[1] });
-    if (lastCfg && lastCfg.mode === 'host' && clients.size === 0) setState('waiting');
+    refreshHostState();
     return;
   }
   if (cping) {
@@ -164,7 +170,7 @@ function handleLine(line) {
   } else if (/multibridge running/.test(line)) {
     setState(lastCfg && lastCfg.mode === 'client' ? 'starting' : 'waiting');
   } else if (/client connection closed/.test(line)) {
-    if (lastCfg && lastCfg.mode === 'host' && clients.size === 0) setState('waiting');
+    refreshHostState();
   }
 }
 function buildArgs(cfg) {

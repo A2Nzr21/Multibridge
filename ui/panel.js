@@ -221,6 +221,7 @@ function renderSession() {
   if (!active()) {
     $('sessionTitle').textContent = '';
     $('command').value = '';
+    $('bedrockAddress').value = '';
     return;
   }
   $('roleName').textContent = tr(hosting() ? 'host' : 'join');
@@ -282,7 +283,10 @@ function render() {
   if (!$('destination').hidden) {
     const ip = bind === 'vlan' ? $('ip').value : bind === 'lan' && lanIp ? lanIp : '127.0.0.1';
     const kind = game.id === 'preset' ? 'moon' : source.includes(game.id) ? 'source' : 'address';
-    $('instruction').textContent = tr(kind);
+    const minecraft = game.id === 'minecraft';
+    $('instruction').textContent = minecraft ? 'Minecraft Java' : tr(kind);
+    $('bedrock').hidden = !minecraft;
+    $('bedrockAddress').value = minecraft ? `${ip}:19132` : '';
     $('command').value =
       kind === 'moon'
         ? ip
@@ -492,6 +496,7 @@ $('show').onclick = () => {
 $('gen').onclick = () => perform(generate);
 $('copy').onclick = () => perform(() => submit(true));
 $('copyCommand').onclick = () => copy($('command').value);
+$('copyBedrock').onclick = () => copy($('bedrockAddress').value);
 $('invite').oninput = parse;
 $('paste').onclick = async () => {
   try {

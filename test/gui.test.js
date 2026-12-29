@@ -23,6 +23,19 @@ test('host joins a client only on CLIENT ping', () => {
   assert.strictEqual(t.state(), 'waiting');
 });
 
+test('a pending transport cannot keep the host connected after the last confirmed friend leaves', () => {
+  const t = gui._test;
+  t.reset(); t.setCfg({ mode: 'host' });
+  t.ingest(Buffer.from('CLIENT up aa\nCLIENT ping aa 0 Alice\nCLIENT up bb\nCLIENT up cc\nCLIENT ping cc 3 Carol\n'));
+  t.ingest(Buffer.from('CLIENT down cc\n'));
+  assert.strictEqual(t.state(), 'running');
+  t.ingest(Buffer.from('CLIENT down aa\n'));
+  assert.strictEqual(t.state(), 'waiting');
+  t.ingest(Buffer.from('CLIENT ping bb 8 Bob\n'));
+  assert.strictEqual(t.state(), 'running');
+  t.reset();
+});
+
 test('heartbeat unavailable does not claim running immediately', () => {
   const t = gui._test;
   t.reset(); t.setCfg({ mode: 'client' });

@@ -199,6 +199,7 @@ class LaunchTests(unittest.TestCase):
                 notice.get_by_role('button', name='تلاش دوباره' if rtl else 'Retry').press('Space')
                 page.evaluate("receive('update:staged:2.0.1:100')")
                 expect(notice).to_contain_text('بستن' if rtl else 'close')
+                expect(notice).to_contain_text('تلاش' if rtl else 'try to install', timeout=1000)
                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
                 cancel.press('Enter')
                 self.assertEqual(page.evaluate('sent'), ['ready', 'update', 'update', 'cancel'])
@@ -229,6 +230,23 @@ class LaunchTests(unittest.TestCase):
         page.evaluate("stream.onmessage({data: JSON.stringify({type:'state', state:'stopped'})})")
         expect(notice).to_be_hidden()
         self.assertEqual(page.evaluate('sent.at(-1)'), 'ready')
+
+    def test_minecraft_destinations(self):
+        for rtl in (False, True):
+            page = self.open_panel(reduce=True, rtl=rtl)
+            page.click('[data-mode=client]')
+            page.fill('#game', 'Minecraft')
+            page.press('#game', 'Enter')
+            page.evaluate("stream.onmessage({data: JSON.stringify({type:'state', state:'running', mode:'client'})})")
+            addresses = page.locator('#destination input:visible')
+            expect(addresses.first).to_have_value('127.0.0.1:25565')
+            expect(addresses).to_have_count(2, timeout=1000)
+            expect(addresses.last).to_have_value('127.0.0.1:19132')
+            expect(page.locator('#destination')).to_contain_text('Bedrock')
+            page.locator('#destination button:visible').last.click()
+            self.assertEqual(page.evaluate('window.copied'), '127.0.0.1:19132')
+            self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+            page.close()
 
     def test_brand(self):
         page = self.open_panel()
@@ -285,11 +303,31 @@ class LaunchTests(unittest.TestCase):
         expect(page.locator('#setup')).to_be_visible()
 
     def test_animation_stall_has_hard_deadline(self):
-        page = self.open_panel()
+        # Isolate a stalled animation from the deliberate cold-start skip.
+        page = self.open_panel(desktop=False)
+        page.evaluate('''async () => {
+            const { startIntro } = await import('./intro.js');
+            await document.getElementById('logo').decode();
+            const now = performance.now.bind(performance);
+            const start = now();
+            performance.now = () => now() - start;
+            startIntro(true);
+        }''')
         expect(page.locator('#launchIntro')).to_be_visible(timeout=1200)
-        page.evaluate('document.getAnimations().forEach(a => a.pause())')
+        page.locator('#launchIntro').evaluate('el => el.getAnimations({subtree:true}).forEach(a => a.pause())')
         expect(page.locator('#launchIntro')).to_have_count(0, timeout=1800)
+        self.assertGreaterEqual(page.evaluate('launch.end'), 1400)
         self.assertLessEqual(page.evaluate('launch.end'), 1500)
+
+    def test_late_intro_leaves_setup_usable(self):
+        page = self.open_panel(desktop=False)
+        page.evaluate('''async () => {
+            const { startIntro } = await import('./intro.js');
+            await new Promise(done => setTimeout(done, Math.max(0, 450 - performance.now())));
+            startIntro(true);
+        }''')
+        self.assert_no_intro(page)
+        expect(page.locator('#run')).to_be_enabled()
 
     def test_skip_conditions_leave_setup_usable(self):
         for options in ({'reduce': True}, {'override': 'full'}, {'desktop': False},

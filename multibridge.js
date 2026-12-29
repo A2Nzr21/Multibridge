@@ -358,8 +358,6 @@ if (VERBOSE) {
     ' all=' + (swarm._allConnections ? swarm._allConnections.size : '?') +
     ' server=' + (swarm._serverConnections == null ? '?' : swarm._serverConnections)), 3000).unref();
 }
-swarm.join(topic, { server: MODE === 'host', client: MODE === 'client' });
-if (MODE === 'client') swarm.flush().then(() => vlog('swarm flushed')).catch(() => {});
 
 // ------------------------- client mode -------------------------
 // Listens locally on every configured port. Each new local connection opens a
@@ -401,10 +399,22 @@ if (MODE === 'client') {
     });
   });
 
-  for (const svc of services) {
-    if (svc.proto === 'tcp') startTcpClient(svc);
-    else startUdpClient(svc);
-  }
+}
+
+function listenForGame(listener, svc) {
+  const key = `${svc.proto}:${svc.port}`;
+  return new Promise((resolve, reject) => {
+    const fail = (error) => reject(new Error(`${key} listen: ${error.message}`));
+    listener.once('error', fail);
+    listener.once('listening', () => {
+      listener.off('error', fail);
+      listener.on('error', (error) => err(`${key}: ${error.message}`));
+      info(`listening  ${svc.proto} ${BIND}:${svc.port}`);
+      resolve();
+    });
+    if (svc.proto === 'tcp') listener.listen(svc.port, BIND);
+    else listener.bind(svc.port, BIND);
+  });
 }
 
 function startTcpClient(svc) {
@@ -425,13 +435,12 @@ function startTcpClient(svc) {
     pump(stream, local);
     vlog(`tcp:${svc.port} local -> tunnel`);
   });
-  server.on('error', (e) => err(`tcp:${svc.port} listen: ${e.message}`));
-  server.listen(svc.port, BIND, () => info(`listening  tcp ${BIND}:${svc.port}`));
+  return listenForGame(server, svc);
 }
 
 function startUdpClient(svc) {
   const key = 'udp:' + svc.port;
-  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  const sock = dgram.createSocket('udp4');
   const map = new UdpEndpointMap({
     openStream: () => {
       if (!active) return null;
@@ -459,8 +468,7 @@ function startUdpClient(svc) {
     svcDg(key, 1);
     map.localDatagram(rinfo.address + ':' + rinfo.port, msg);
   });
-  sock.on('error', (e) => err(`udp:${svc.port}: ${e.message}`));
-  sock.bind(svc.port, BIND, () => info(`listening  udp ${BIND}:${svc.port}`));
+  return listenForGame(sock, svc);
 }
 
 // ------------------------- host mode -------------------------
@@ -632,6 +640,7 @@ if (VERBOSE) {
 
 function shutdown(code) {
   if (exiting) return; exiting = true;
+  process.exitCode = code || 0;
   console.log('\nshutting down...');
   try { swarm.destroy(); } catch {}
   setTimeout(() => process.exit(code || 0), 1500).unref();
@@ -640,4 +649,17 @@ process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 process.on('uncaughtException', (e) => { err('uncaught: ' + e.message); if (VERBOSE) console.error(e.stack); });
 
-ok('multibridge running — press Ctrl+C to stop');
+async function startBridge() {
+  if (MODE === 'client') {
+    await Promise.all(services.map((svc) => svc.proto === 'tcp' ? startTcpClient(svc) : startUdpClient(svc)));
+  }
+  if (exiting) return;
+  swarm.join(topic, { server: MODE === 'host', client: MODE === 'client' });
+  if (MODE === 'client') swarm.flush().then(() => vlog('swarm flushed')).catch(() => {});
+  ok('multibridge running — press Ctrl+C to stop');
+}
+
+startBridge().catch((error) => {
+  err(error.message);
+  shutdown(1);
+});

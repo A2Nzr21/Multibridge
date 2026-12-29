@@ -9,8 +9,8 @@ export const strings = {
     'دانلود یا بررسی نسخه {version} انجام نشد. دوباره امتحان کنیم؟',
   ],
   updateStaged: [
-    'Version {version} is ready. It will install when you close MultiBridge.',
-    'نسخه {version} آماده‌ست. موقع بستن MultiBridge نصب می‌شه.',
+    'Version {version} is ready. MultiBridge will try to install it when you close the app normally.',
+    'نسخه {version} آماده‌ست. موقع بستن برنامه از طریق دکمهٔ خروج، تلاش می‌کنیم نصبش کنیم.',
   ],
   updateNow: ['Update', 'به‌روزرسانی'],
   updateLater: ['Later', 'بعداً'],
