@@ -1,4 +1,4 @@
-param([string]$Exe = "$PSScriptRoot\..\ard-multibridge.exe")
+param([string]$Exe = "$PSScriptRoot\..\MultiBridge-V2.exe")
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 # Windows PowerShell can omit the WinForms UIA proxies, reporting ordinary buttons as panes.

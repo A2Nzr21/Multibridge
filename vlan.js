@@ -314,7 +314,7 @@ function ensure({ base, count = 33, adapter = '', elevate = true, log = () => {}
 // A short, copy-pasteable instruction for when elevation is unavailable.
 function hint(base, count = 33) {
   const b = base || suggestBase();
-  return 'run once as Administrator:  ard-multibridge.exe vlan setup --ip ' + b + '.1 --addresses ' + Math.max(1, count);
+  return 'run once as Administrator:  MultiBridge-V2.exe vlan setup --ip ' + b + '.1 --addresses ' + Math.max(1, count);
 }
 
 module.exports = {

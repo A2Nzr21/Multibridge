@@ -15,6 +15,8 @@ try {
     'package.json',
     'package-lock.json',
     'README.md',
+    'LICENSE',
+    'THIRD_PARTY_NOTICES.md',
     'logo.png',
     'lib',
     'ui',
@@ -46,6 +48,12 @@ try {
     cwd: work,
     stdio: 'inherit',
   });
+  const sdk = path.join(work, 'packages', 'microsoft.web.webview2');
+  const versions = fs.readdirSync(sdk);
+  if (versions.length !== 1) throw new Error('Expected exactly one WebView2 SDK version');
+  for (const name of ['LICENSE.txt', 'NOTICE.txt']) {
+    fs.copyFileSync(path.join(sdk, versions[0], name), path.join(stage, `WebView2-${name}`));
+  }
   const built = path.join(work, 'MultiBridge.exe');
   execFileSync(
     'powershell.exe',

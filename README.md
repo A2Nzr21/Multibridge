@@ -9,12 +9,32 @@ Built for **Sunshine + Moonlight** game streaming (which needs ~8 ports at once)
 
 ## Requirements
 
-- **Windows desktop:** Windows x64 with .NET Framework 4.8 and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). The EXE bundles Node and app dependencies. It unpacks a versioned copy under %LOCALAPPDATA%\KTG\MultiBridge on first use.
+- **Windows desktop:** Windows x64 with .NET Framework 4.8 and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). The EXE bundles Node and app dependencies. It unpacks a versioned copy under `%LOCALAPPDATA%\KTG\MultiBridge` on first use.
 - **From source:** install [Node.js](https://nodejs.org) (tested with 24), run **npm ci**, then **npm start**. Open the loopback URL printed in the terminal. Keep the terminal open until you stop the bridge.
+
+## Install MultiBridge V2
+
+**Upgrading from V1 is manual.** Close V1 and keep its executable as a fallback. Download `MultiBridge-V2.exe`, `manifest.json` and `manifest.sig` from the same [official release](https://github.com/A2Nzr21/Multibridge/releases). Verify the files together as described below. Put the EXE in a separate, private folder you can write to and point your shortcuts there. Keep the exact filename, including capitalization, for updates.
+
+### Desktop updates
+
+Once per launch, when the desktop panel is ready and idle, it checks GitHub for a newer stable release. The CLI and source web panel do not run this check. An unavailable feed or invalid signature leaves the app usable without an offer.
+
+- **Later** dismisses the offer for this session. **Update** downloads the EXE and authorizes installation on normal close. The app verifies the signed manifest, size and SHA-256. After a failure, choose **Retry** or **Later**.
+- **Cancel** in the update prompt stops a download or withdraws approval for an already prepared update. Starting a bridge interrupts an unfinished transfer. A completed update can remain pending while the bridge runs; disconnect to see the prompt again and cancel before closing.
+- Wait for the ready message, then close the desktop window normally. Closing early abandons an unfinished download. After a clean shutdown the helper attempts installation without relaunching the app. Close other instances too. Check the EXE's **Properties > Details** before the next start.
+
+### Manual recovery
+
+The helper uses a single transaction for the replacement and backup. It requires a writable local NTFS folder with **Transactional NTFS (TxF)** enabled. Microsoft has deprecated TxF. If transactions are unavailable, the EXE is renamed, read-only or busy, or permissions prevent replacement, use the manual install steps above with a verified release. Keep the previous version until you have checked the new one.
+
+The replacement inherits the folder's access control list (ACL). The helper skips installation if the replacement's owner, group or access rules differ from the original's. Check the folder's **Properties > Security** before updating and inspect the EXE and backup afterward. Avoid folders writable by other users. If a custom ACL prevents installation, update manually and reapply the required permissions before use.
+
+To undo a completed update, close all instances. Find the sibling `MultiBridge-V2.exe.<32 hex digits>.bak` for the version you want. Verify it against that version's trusted signed release or a previously recorded SHA-256. Move the current EXE aside, **copy** the verified backup to `MultiBridge-V2.exe`, then check permissions and version. If the backup is missing or uncertain, install a fresh verified copy instead. Never run a `.partial` or `.tmp` file.
 
 ## Host or join a game
 
-Double-click **ard-multibridge.exe** on each PC. The desktop panel opens in WebView2 without a command window. Closing it stops the local bridge. The control service listens on 127.0.0.1 only.
+Double-click **MultiBridge-V2.exe** on each PC. The desktop panel opens in WebView2 without a command window. Closing it stops the local bridge. The control service listens on 127.0.0.1 only.
 
 The controls at the upper left close (red), minimize (yellow), and maximize or restore (green). Drag the top bar to move the window, double-click it to toggle size, or drag an edge to resize. Short transitions follow the Windows animation preference by default. If Windows animations are off, select **Enable motion** beside **Activity log** to turn them on in the panel. Click the logo to spin it.
 
@@ -71,20 +91,34 @@ node multibridge.js client my-bridge-id --preset sunshine --secret hunter2
 ## Generate a bridge id + secret
 
 ```bash
-ard-multibridge.exe genid      # or: node multibridge.js genid
+MultiBridge-V2.exe genid      # or: node multibridge.js genid
 ```
 
 Prints a fresh random `bridge-id` and `secret`. Use the **same pair** on both machines; keep the secret private.
 
 ## Build a standalone .exe
 
-Build on Windows x64 with x64 Node/npm, the .NET 10 or 11 SDK, the .NET Framework compiler and Windows PowerShell. The build restores packages from npm and NuGet.
+Build on Windows x64 with x64 Node.js 24.19.0 and npm, the .NET 10 or 11 SDK, the .NET Framework compiler and Windows PowerShell. The build restores packages from npm and NuGet. If you bundle another Node version, refresh its redistribution notices first.
 
 ```bash
 npm run build
 ```
 
-Produces `ard-multibridge.exe` in this folder. Set `MB_OUT` to write to a different location. Explicit `host` and `client` arguments run the CLI.
+Produces `MultiBridge-V2.exe` in this folder. Set `MB_OUT` to an absolute output file path in an existing directory to build elsewhere. Explicit `host` and `client` arguments run the CLI.
+
+### Verify a release
+
+Use a trusted checkout of the matching release tag (`v2.0.0` for this version). In Windows PowerShell 5.1, from the checkout root, point the verifier at the folder containing all three downloaded files:
+
+```powershell
+powershell.exe -NoProfile -File .\test\release.ps1 -Directory C:\Downloads\MultiBridge
+```
+
+The verifier checks the detached RSA signature on the exact manifest bytes using the public key in `desktop/UpdateKey.cs`, then checks the EXE digest, size, x64 identity, versions and packaged files without starting it. This is a manifest signature, separate from Windows Authenticode. Stop if verification fails.
+
+**Maintainers:** Protect the signing account and machine. The private key is a non-exportable, signing-only RSA-3072 key in the current user's Windows CNG store. Keep it out of the repository, build output and CI. Only the designated signer should run `desktop/sign-release.ps1` on reviewed final bytes in a fresh release directory. Verify the result before distribution. Rebuild and sign again after any input change.
+
+If the key is lost, existing installations cannot authenticate a replacement key through the updater. Publish a new build with a new public pin and independently communicate the trusted source revision and key fingerprint. Users must confirm those details through a trusted independent channel, verify the new release with that source, and install manually. Never disable signature checks.
 
 ## How it works
 
@@ -104,10 +138,10 @@ silently drop loopback clients.
 
 ```bash
 # server PC (where srcds / the listen server runs)
-ard-multibridge.exe host my-id --preset gmod --secret hunter2
+MultiBridge-V2.exe host my-id --preset gmod --secret hunter2
 
 # player PC (client mode): listen on this PC's LAN IP
-ard-multibridge.exe client my-id --preset gmod --secret hunter2 --lan-ip
+MultiBridge-V2.exe client my-id --preset gmod --secret hunter2 --lan-ip
 ```
 
 The host prints `target : 192.168.0.2` and the client prints the address to use:
@@ -182,7 +216,7 @@ npm run test:vlan # isolates DHT, binds a non-loopback IP, checks TCP + UDP
 To run the same test through the packaged binary instead of the source:
 
 ```bash
-$env:MB_EXE="$PWD\ard-multibridge.exe"
+$env:MB_EXE="$PWD\MultiBridge-V2.exe"
 node _selftest.js
 powershell -NoProfile -File test/desktop.ps1
 python test/panel_e2e.py  # requires Python Playwright; uses a temporary WebView2 profile
@@ -190,4 +224,4 @@ python test/panel_e2e.py  # requires Python Playwright; uses a temporary WebView
 
 ## License
 
-GPL-3.0-only, matching the NAT-bridge project this builds on.
+[GPL-3.0-only](LICENSE), matching the [NAT-bridge](https://github.com/Lawtro37/nat-bridge) project this builds on. See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled components. The extracted app folder includes both documents and dependency licenses. When redistributing binaries, preserve the notices and provide the complete corresponding source, including build scripts, as required by GPLv3. The [release tags](https://github.com/A2Nzr21/Multibridge/tags) identify the matching source revisions.
