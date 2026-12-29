@@ -105,6 +105,28 @@ uses libutf (`a1ceca8`), libpunycode (`e91ee34`), libnormalize (`0e81f65`),
 libidna (`1471406`) and liburl (`2efedc5`). See the [Holepunch projects](https://github.com/holepunchto)
 for these libraries other than libsodium.
 
+The Holepunch libraries above share the following Apache 2.0 notice. The full
+license is included in `node_modules/udx-native/LICENSE`.
+
+- libudx: Copyright 2021 Holepunch Inc
+- libutf and liburl: Copyright 2023 Holepunch Inc
+- libjstl (both revisions): Copyright 2025 Holepunch Inc
+- libpunycode, libnormalize and libidna: Copyright 2026 Holepunch Inc
+
+```text
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
 The following notice is from `node_modules/sodium-native/extensions/pbkdf2/pbkdf2.c`:
 
 ```text

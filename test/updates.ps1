@@ -20,6 +20,13 @@ try {
         try { Write-SignedRelease $work '2.0.0' $fixture $pin } catch { $rejected = $_.Exception.Message -eq 'Signing key does not match the public pin.' }
         if (!$rejected -or (Test-Path "$work\manifest.*")) { throw 'Mismatched pin accepted.' }
         $pin.ImportParameters($fixture.ExportParameters($false))
+        $wrong = Join-Path $work 'x86'
+        [void][IO.Directory]::CreateDirectory($wrong)
+        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x86 /r:System.Net.Http.dll "/out:$wrong\MultiBridge-V2.exe" @sources "$PSScriptRoot\Updates.cs"
+        if ($LASTEXITCODE) { throw 'x86 fixture compilation failed.' }
+        $rejected = $false
+        try { Write-SignedRelease $wrong '2.0.0' $fixture $pin } catch { $rejected = $_.Exception.Message -eq 'Expected an x64 Windows executable.' }
+        if (!$rejected -or (Test-Path "$wrong\manifest.*")) { throw 'Non-x64 build accepted.' }
         Write-SignedRelease $work '2.0.0' $fixture $pin
         $release = [Release]::Verify([IO.File]::ReadAllBytes("$work\manifest.json"), [IO.File]::ReadAllBytes("$work\manifest.sig"), 'v2.0.0', [version]'1.3.0', $pin)
         $file = [IO.File]::OpenRead($exe)

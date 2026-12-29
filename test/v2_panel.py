@@ -150,7 +150,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(page.evaluate('launch.count'), 0)
         expect(page.locator('#launchIntro')).to_have_count(0)
 
-    def test_keyboard_consent_and_retry(self):
+    def test_keyboard_later_and_reload(self):
         for rtl in (False, True):
             with self.subTest(rtl=rtl):
                 page = self.open_panel(reduce=True, rtl=rtl)
@@ -162,7 +162,6 @@ class LaunchTests(unittest.TestCase):
                 expect(notice).to_contain_text('نصب' if rtl else 'install')
                 update = notice.get_by_role('button', name='به‌روزرسانی' if rtl else 'Update', exact=True)
                 later = notice.get_by_role('button', name='بعداً' if rtl else 'Later', exact=True)
-                cancel = notice.get_by_role('button', name='لغو' if rtl else 'Cancel', exact=True)
                 update.focus()
                 page.keyboard.press('Tab')
                 expect(later).to_be_focused()
@@ -174,6 +173,17 @@ class LaunchTests(unittest.TestCase):
                 expect(page.locator('#run')).to_be_enabled()
                 self.assertEqual(page.evaluate('sent'), ['ready'])
                 expect(notice).to_be_hidden()
+                page.evaluate("receive('update:hidden')")
+                expect(notice).to_be_hidden()
+                page.close()
+
+    def test_keyboard_consent_and_retry(self):
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                page = self.open_panel(reduce=True, rtl=rtl)
+                notice = page.locator('#updates')
+                update = notice.get_by_role('button', name='به‌روزرسانی' if rtl else 'Update', exact=True)
+                cancel = notice.get_by_role('button', name='لغو' if rtl else 'Cancel', exact=True)
                 page.evaluate("receive('update:offer:2.0.1:0')")
                 update.press('Enter')
                 page.evaluate("receive('update:downloading:2.0.1:42')")

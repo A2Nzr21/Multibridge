@@ -115,6 +115,7 @@ static class Updates {
     sealed class Fixture : HttpMessageHandler {
         public readonly List<string> Requests = new List<string>();
         public string Json = Metadata, Redirect = Cdn;
+        public int ExtraRedirects;
         public byte[] Binary = Bytes, Body = Encoding.UTF8.GetBytes(Manifest);
         public Stall Block;
         public string BlockUrl;
@@ -126,14 +127,16 @@ static class Updates {
             if (Offline) throw new HttpRequestException();
             if (Hang) await Task.Delay(Timeout.Infinite, token);
             if (url == BlockUrl) return new HttpResponseMessage { Content = new StreamContent(Block) };
-            if (url == Root + "manifest.json" || (Loop && url == Cdn) || (RedirectApi && url == Latest)) {
+            bool repeat = url == Redirect && ExtraRedirects > 0;
+            if (repeat) ExtraRedirects--;
+            if (url == Root + "manifest.json" || repeat || (Loop && url == Cdn) || (RedirectApi && url == Latest)) {
                 var redirect = new HttpResponseMessage(HttpStatusCode.Found);
                 redirect.Headers.Location = new Uri(Redirect, UriKind.RelativeOrAbsolute);
                 return redirect;
             }
             byte[] data;
             if (url == Latest) data = Encoding.UTF8.GetBytes(Json);
-            else if (url == Cdn) data = Body;
+            else if (url == Redirect) data = Body;
             else if (url == Root + "manifest.sig") data = Corrupt ? new byte[256] : Sign(Body);
             else if (url == Root + Exe) data = Binary;
             else throw new Exception("Unexpected request");
@@ -165,6 +168,12 @@ static class Updates {
             await CheckRejected(new Fixture { Redirect = target }, 2);
         await CheckRejected(new Fixture { RedirectApi = true }, 1);
         await CheckRejected(new Fixture { Loop = true }, 7);
+        var chain = new Fixture { ExtraRedirects = 4, Redirect = Cdn.Replace("release-assets.", "objects.") +
+            "%2B%3D&se=2026-12-30T20%3A00%3A00Z&rscd=attachment%3B%20filename%3Dmanifest.json" };
+        using (var feed = Feed(chain)) {
+            var release = await feed.CheckAsync(CancellationToken.None);
+            Assert(release != null && chain.Requests.Count == 8, "five approved CDN redirects with signed query");
+        }
         await CheckRejected(new Fixture { UnknownLength = true, Json = Metadata.PadRight(262145) }, 1);
         await CheckRejected(new Fixture { UnknownLength = true, Body = new byte[4097] }, 3);
         await CheckRejected(new Fixture { Offline = true }, 1);
@@ -187,8 +196,10 @@ static class Updates {
     sealed class Progress : IProgress<int> {
         public int Last;
         public CancellationTokenSource CancelOnCompletion;
+        public Action OnCompletion;
         public void Report(int value) {
             Last = value;
+            if (value == 100 && OnCompletion != null) OnCompletion();
             if (value == 100 && CancelOnCompletion != null) CancelOnCompletion.Cancel();
         }
     }
@@ -208,6 +219,16 @@ static class Updates {
                     await feed.DownloadAsync(release, next(), progress, cancel.Token);
                     throw new Exception("completion cancellation ignored");
                 } catch (OperationCanceledException) { passed++; }
+            }
+            using (var cancel = new CancellationTokenSource()) {
+                string locked = next();
+                FileStream hold = null;
+                var blocker = new Progress { CancelOnCompletion = cancel, OnCompletion = () => hold = File.OpenRead(locked) };
+                try {
+                    await feed.DownloadAsync(release, locked, blocker, cancel.Token);
+                    throw new Exception("locked cancellation ignored");
+                } catch (OperationCanceledException) { Assert(hold != null, "cleanup preserves cancellation"); }
+                finally { if (hold != null) hold.Dispose(); File.Delete(locked); }
             }
             foreach (var bytes in new[] { new byte[3], new byte[2], new byte[4] }) {
                 fixture.Binary = bytes;
@@ -365,7 +386,7 @@ static class Updates {
             Assert(feed.Downloads.Count == 1 && Display(session) == "update:offer:2.0.1:0", "ask again after play");
             session.Handle("update");
             string stale = first.Complete();
-            first.Progress.Report(100);
+            first.Progress.Report(67);
             Assert(!File.Exists(stale) && Display(session) == "update:downloading:2.0.1:0", "late success and progress discarded");
             feed.Downloads[1].Fail();
             session.Handle("ready");

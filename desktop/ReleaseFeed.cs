@@ -103,7 +103,10 @@ sealed class ReleaseFeed : IReleaseFeed, IDisposable {
                 deadline.Token.ThrowIfCancellationRequested();
                 return path;
             } catch {
-                File.Delete(path);
+                // The owner can retry cleanup if the partial file is still in use.
+                try { File.Delete(path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
                 token.ThrowIfCancellationRequested();
                 throw;
             }

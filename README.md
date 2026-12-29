@@ -1,5 +1,4 @@
-# Multibridge
-reverse proxy NAT-Bypass app made using Hyperswarm
+# MultiBridge V2
 
 Single-process, multi-port P2P TCP/UDP tunnel over [Hyperswarm](https://github.com/holepunchto/hyperswarm). One process, one bridge id, **many ports** — all multiplexed over a single peer-to-peer link. No port forwarding, no VPN, no public server.
 
@@ -28,7 +27,7 @@ Once per launch, when the desktop panel is ready and idle, it checks GitHub for 
 
 The helper uses a single transaction for the replacement and backup. It requires a writable local NTFS folder with **Transactional NTFS (TxF)** enabled. Microsoft has deprecated TxF. If transactions are unavailable, the EXE is renamed, read-only or busy, or permissions prevent replacement, use the manual install steps above with a verified release. Keep the previous version until you have checked the new one.
 
-The replacement inherits the folder's access control list (ACL). The helper skips installation if the replacement's owner, group or access rules differ from the original's. Check the folder's **Properties > Security** before updating and inspect the EXE and backup afterward. Avoid folders writable by other users. If a custom ACL prevents installation, update manually and reapply the required permissions before use.
+The replacement inherits the folder's permissions. The helper skips installation if the replacement's owner, primary group or discretionary access control list (DACL) differs from the original's. It does not check custom integrity labels or auditing rules. If you rely on these settings, choose **Later**, install manually and reapply the settings before use. Check **Properties > Security** and avoid folders writable by other users.
 
 To undo a completed update, close all instances. Find the sibling `MultiBridge-V2.exe.<32 hex digits>.bak` for the version you want. Verify it against that version's trusted signed release or a previously recorded SHA-256. Move the current EXE aside, **copy** the verified backup to `MultiBridge-V2.exe`, then check permissions and version. If the backup is missing or uncertain, install a fresh verified copy instead. Never run a `.partial` or `.tmp` file.
 
@@ -98,7 +97,7 @@ Prints a fresh random `bridge-id` and `secret`. Use the **same pair** on both ma
 
 ## Build a standalone .exe
 
-Build on Windows x64 with x64 Node.js 24.19.0 and npm, the .NET 10 or 11 SDK, the .NET Framework compiler and Windows PowerShell. The build restores packages from npm and NuGet. If you bundle another Node version, refresh its redistribution notices first.
+Build on Windows x64 with x64 Node.js 24.19.0 and npm, the .NET 10 or 11 SDK, the .NET Framework compiler and Windows PowerShell. The build restores packages from npm and NuGet. To bundle another Node version, refresh its redistribution notices and update the version check in `build.js` together.
 
 ```bash
 npm run build

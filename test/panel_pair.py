@@ -1,5 +1,6 @@
 """Connect two real panels over a private test DHT."""
 import os
+import socket
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,11 +16,14 @@ require('hyperdht/testnet')(3).then(net => {
   process.stdin.on('end', async()=>{ await net.destroy(); process.exit(); }).resume();
 });
 '''
-# Inject only the private network into each real child command.
+# Keep both control panels and bridge targets isolated from live sessions.
 SERVICE = '''
+const http = require('node:http');
+const listen = http.Server.prototype.listen;
+http.Server.prototype.listen = function(port, ...args) { return listen.call(this, 0, ...args); };
 const cp = require('child_process');
 const spawn = cp.spawn;
-cp.spawn = (cmd, args, opts) => spawn(cmd, [...args, '--bootstrap', process.argv[1]], opts);
+cp.spawn = (cmd, args, opts) => spawn(cmd, [...args, '--target', '127.0.0.1', '--bootstrap', process.argv[1]], opts);
 require('./gui').startGui();
 '''
 
@@ -55,11 +59,17 @@ def panel(browser, url, errors):
 
 
 def exercise(host, guest):
+    with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        tcp.bind(('127.0.0.1', 0))
+        udp.bind(('127.0.0.1', 0))
+        tcp_port, udp_port = tcp.getsockname()[1], udp.getsockname()[1]
+    ports = f'tcp:{tcp_port},udp:{udp_port}'
+    address = f'127.0.0.1:{tcp_port}'
     host.fill('#game', 'terraria')
     host.press('#game', 'Enter')
     host.click('#network summary')
     host.click('#edit')
-    host.fill('#ports', 'tcp:49175,udp:49176')
+    host.fill('#ports', ports)
     host.click('#run')
     expect(host.locator('#sessionTitle')).to_have_text('Waiting for friends', timeout=15000)
     host.click('#copy')
@@ -68,18 +78,19 @@ def exercise(host, guest):
     snapshot(host, 'live-waiting')
     guest.click('[data-mode=client]')
     guest.fill('#invite', invitation)
-    expect(guest.locator('#ports')).to_have_value('tcp:49175,udp:49176')
+    expect(guest.locator('#ports')).to_have_value(ports)
     guest.click('#run')
     for page in (host, guest):
-        expect(page.locator('#sessionTitle')).to_have_text('Connected', timeout=45000)
+        # Allow the private testnet the same handshake window as _selftest.js.
+        expect(page.locator('#sessionTitle')).to_have_text('Connected', timeout=150000)
         expect(page.locator('#traffic')).to_contain_text('TCP')
         expect(page.locator('#setup')).to_be_hidden()
     expect(host.locator('#clients')).to_contain_text('ms')
-    expect(guest.locator('#command')).to_have_value('127.0.0.1:49175')
+    expect(guest.locator('#command')).to_have_value(address)
     snapshot(guest, 'live-connected')
     guest.click('#copyCommand')
     expect(guest.locator('#notice')).to_have_text('Copied')
-    assert guest.evaluate('window.copied') == '127.0.0.1:49175'
+    assert guest.evaluate('window.copied') == address
     host.reload()
     expect(host.locator('#sessionTitle')).to_have_text('Connected')
     expect(host.locator('#clients')).to_contain_text('ms')
@@ -91,7 +102,7 @@ def exercise(host, guest):
     guest.click('#run')
     # A hidden session heading can retain the previous session's text.
     for page in (guest, host):
-        expect(page.locator('#status')).to_have_text('Connected', timeout=45000)
+        expect(page.locator('#status')).to_have_text('Connected', timeout=150000)
         expect(page.locator('#sessionTitle')).to_be_visible()
     host.click('#run')
     expect(guest.locator('#sessionTitle')).to_have_text('Reconnecting…', timeout=20000)
@@ -99,7 +110,7 @@ def exercise(host, guest):
     guest.click('#run')
     for page in (host, guest):
         expect(page.locator('#status')).to_have_text('Disconnected')
-        expect(page.locator('#ports')).to_have_value('tcp:49175,udp:49176')
+        expect(page.locator('#ports')).to_have_value(ports)
 
 
 def main():

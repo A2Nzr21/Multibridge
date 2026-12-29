@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -260,6 +261,12 @@ static partial class ApplyUpdate {
                 using (var next = OpenInTransaction(tx, target, false)) {
                     CheckOriginal(old, backup, identity, hash);
                     CheckApproved(next, target, approved, release);
+                    // The new file inherits directory permissions. Require the
+                    // same owner, primary group and discretionary ACL.
+                    const AccessControlSections policy = AccessControlSections.Owner |
+                        AccessControlSections.Group | AccessControlSections.Access;
+                    UpdateFiles.Require(old.GetAccessControl().GetSecurityDescriptorSddlForm(policy) ==
+                        next.GetAccessControl().GetSecurityDescriptorSddlForm(policy));
                     Boundary("verified", tx, target, temp, backup);
                     committed = CommitTransaction(tx);
                     UpdateFiles.Require(committed);

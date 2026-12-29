@@ -3,6 +3,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+if (process.platform !== 'win32' || process.arch !== 'x64' || process.version !== 'v24.19.0') {
+  throw new Error('Packaging requires Windows x64 Node.js 24.19.0 to match THIRD_PARTY_NOTICES.md.');
+}
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-desktop-'));
 const output = path.resolve(process.env.MB_OUT || 'MultiBridge-V2.exe');
 const stage = path.join(work, 'app');

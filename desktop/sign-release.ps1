@@ -21,6 +21,9 @@ function Write-SignedRelease([string]$Folder, [string]$Version, [Security.Crypto
             $info.FileVersion -cne "$Version.0" -or $file.Length -le 0 -or $file.Length -gt [Release]::MaxSize) {
             throw 'Unexpected MultiBridge build, version or size.'
         }
+        $identity = [Reflection.AssemblyName]::GetAssemblyName($exe)
+        if ($identity.ProcessorArchitecture -ne 'Amd64') { throw 'Expected an x64 Windows executable.' }
+        if ($identity.Version.ToString() -cne $info.FileVersion) { throw 'Unexpected assembly version.' }
         $manifest = [ordered]@{
             version = $Version
             platform = 'win-x64'

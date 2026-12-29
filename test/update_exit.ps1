@@ -12,7 +12,7 @@ function Hidden($image, $mode) {
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $work
     $info.CreateNoWindow = $true
-    $info.EnvironmentVariables['MB_FIXTURE_RESULT'] = Join-Path (Split-Path $image) 'result'
+    $info.EnvironmentVariables['MB_FIXTURE_RESULT'] = Join-Path $work "result-$mode"
     $info.RedirectStandardInput = $info.RedirectStandardOutput = $info.RedirectStandardError = $true
     [Diagnostics.Process]::Start($info)
 }
@@ -117,8 +117,8 @@ static class Probe {
     static int Main(string[] args) {
         int status = ApplyUpdate.Main(args);
         var path = Environment.GetEnvironmentVariable("MB_FIXTURE_RESULT");
-        File.WriteAllText(path + ".tmp", status.ToString());
-        File.Move(path + ".tmp", path);
+        // Publish in one create: the parent may still hold a directory pin during refusal.
+        using (File.Open(path + "." + status, FileMode.CreateNew)) { }
         return status;
     }
 }
@@ -277,7 +277,6 @@ class Dummy : IReleaseFeed {
     [IO.File]::WriteAllBytes("$work\body", $body)
     [IO.File]::WriteAllBytes("$work\proof", $signer.SignData($body, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1))
     Finish (Hidden $helper 'untrusted.exe') 1
-    Remove-Item "$work\result"
     Finish (Hidden $helper '') 1
     Write-Output 'PASS: rejects command arguments and unrelated parent'
     [void][IO.Directory]::CreateDirectory("$work\real")
@@ -291,13 +290,13 @@ class Dummy : IReleaseFeed {
     try { Finish (Hidden $image 'contender') } finally { $gate.ReleaseMutex(); $gate.Dispose() }
     Write-Output 'PASS: registration timeout refuses uncoordinated start'
     $faults = @('unsupported','before','original','foreignid','sibling','siblingid','backupoccupied','occupied','afterfirst','abortfail','badbackup','beforecommit','postfail','postdigest','postidentity','registration')
-    foreach ($mode in ($faults + @('drop','readfail','cancel','renderer','shutdown','eof','child','busy','cli','lock','readonly','lockedstage','tamper','signature','digest','crash','timeout','renamed','helper','success'))) {
+    foreach ($mode in (@('fileReadonly','denied','customAcl') + $faults + @('drop','readfail','cancel','renderer','shutdown','eof','child','busy','cli','lock','readonly','lockedstage','tamper','signature','digest','crash','timeout','renamed','helper','success'))) {
         $dir = [IO.Directory]::CreateDirectory("$work\$mode")
         $target = Join-Path $dir.FullName 'MultiBridge-V2.exe'
         if ($mode -eq 'renamed') { $target = Join-Path $dir.FullName 'Other.exe' }
         Copy-Item "$work\Dummy.exe" $target
         $hold = $other = $null
-        $result = Join-Path $dir.FullName 'result'
+        $result = Join-Path $work "result-$mode.*"
         if (Test-Path "$work\steps") { Remove-Item "$work\steps" }
         try {
             if ($mode -eq 'cli') {
@@ -306,12 +305,27 @@ class Dummy : IReleaseFeed {
             }
             if ($mode -eq 'lock') { $hold = [IO.File]::OpenRead($target) }
             if ($mode -eq 'readonly') { $dir.Attributes = $dir.Attributes -bor [IO.FileAttributes]::ReadOnly }
+            if ($mode -eq 'fileReadonly') { (Get-Item $target).IsReadOnly = $true }
+            if ($mode -eq 'denied') {
+                $access = [Security.AccessControl.AccessControlSections]::Access
+                $saved = $dir.GetAccessControl().GetSecurityDescriptorSddlForm($access)
+                $acl = $dir.GetAccessControl()
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'CreateFiles', 'Deny'))
+                $dir.SetAccessControl($acl)
+                try { [IO.File]::Create((Join-Path $dir.FullName 'probe')).Dispose(); throw 'Fixture still writable' }
+                catch [UnauthorizedAccessException] { }
+            }
+            if ($mode -eq 'customAcl') {
+                $acl = [IO.File]::GetAccessControl($target)
+                $acl.SetAccessRuleProtection($true, $true)
+                [IO.File]::SetAccessControl($target, $acl)
+            }
             if ($mode -eq 'helper') { [IO.File]::AppendAllText($helper, '!') }
             $p = Hidden $target $mode
             $reply = $p.StandardOutput.ReadLineAsync()
             Finish $p $(if ($mode -eq 'crash') { 17 } else { 0 })
             if ($mode -in 'cancel','renderer','shutdown','eof','child','busy','readfail') { Assert ($reply.Result -eq 'declined') "${mode}: unexpected handoff" }
-            elseif ($mode -in 'renamed','helper','readonly','lockedstage') { Assert ($reply.Result -eq 'refused') "${mode}: unexpected acknowledgement" }
+            elseif ($mode -in 'renamed','helper','readonly','fileReadonly','lockedstage') { Assert ($reply.Result -eq 'refused') "${mode}: unexpected acknowledgement" }
             else {
                 $expected = if ($mode -in 'drop','signature','digest','tamper') { 'refused' } else { 'ack' }
                 Assert ($reply.Result -eq $expected) "unexpected handoff: $mode"
@@ -319,7 +333,7 @@ class Dummy : IReleaseFeed {
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 while (!(Test-Path $result) -and $watch.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 30 }
                 Assert (Test-Path $result) "helper timeout: $mode"
-                $status = Get-Content $result
+                $status = (Get-Item $result).Extension.TrimStart('.')
                 $steps = if (Test-Path "$work\steps") { @(Get-Content "$work\steps") -join ',' } else { '' }
                 $wanted = if ($mode -in 'success','registration') { '0' } elseif ($mode -eq 'abortfail') { '2' } elseif ($mode -like 'post*') { '3' } else { '1' }
                 Assert ($status -eq $wanted) "helper result: $mode ($status) $steps"
@@ -336,8 +350,13 @@ class Dummy : IReleaseFeed {
             }
             Assert (@(Get-ChildItem $dir.FullName -Force -Filter '*.tmp').Count -eq 0) "owned copy survived: $mode"
             $backups = @(Get-ChildItem $dir.FullName -Filter '*.bak')
+            if ($mode -eq 'customAcl') {
+                Assert ([IO.File]::GetAccessControl($target).AreAccessRulesProtected) 'lost protected permissions on original'
+                Assert ($steps -match 'paired,rollback$') "permissions: $steps"
+            }
             if ($mode -in 'success','registration' -or $mode -like 'post*') {
                 Assert ($backups.Count -eq 1 -and (Get-FileHash $backups[0].FullName).Hash -eq $old) 'oldHash == backupHash'
+                if ($mode -eq 'success') { Finish (Hidden $target 'run') }
                 Assert ($backups[0].Name -cmatch '^MultiBridge-V2\.exe\.[0-9a-f]{32}\.bak$') 'backup name'
                 if ($mode -eq 'postdigest') {
                     $expectedBytes = [IO.File]::ReadAllBytes("$work\next.exe")
@@ -356,6 +375,16 @@ class Dummy : IReleaseFeed {
             if ($other) { $other.StandardInput.Close(); Finish $other }
             if ($hold) { $hold.Dispose() }
             if ($mode -eq 'readonly') { $dir.Attributes = [IO.FileAttributes]::Directory }
+            if ($mode -eq 'fileReadonly') { (Get-Item $target).IsReadOnly = $false }
+            if ($mode -eq 'denied') {
+                $restore = $dir.GetAccessControl()
+                $restore.SetSecurityDescriptorSddlForm($saved, $access)
+                $dir.SetAccessControl($restore)
+                # Windows can mark a restored DACL as auto-inherited (AI).
+                $actual = $dir.GetAccessControl().GetSecurityDescriptorSddlForm($access)
+                Assert (($actual -creplace '^D:AI','D:') -ceq ($saved -creplace '^D:AI','D:')) 'fixture permissions not restored'
+                [IO.File]::Create((Join-Path $dir.FullName 'restored.probe')).Dispose()
+            }
             if ($mode -eq 'helper') {
                 $s = [IO.File]::OpenWrite($helper)
                 try { $s.SetLength($s.Length - 1) } finally { $s.Dispose() }
