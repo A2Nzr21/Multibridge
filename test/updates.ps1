@@ -3,7 +3,7 @@ $root = Split-Path $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) ('mb-updates-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
 try {
-    $sources = 'Release.cs','ReleaseFeed.cs','UpdateKey.cs','UpdateSession.cs' | ForEach-Object { Join-Path "$root\desktop" $_ }
+    $sources = 'Release.cs','ReleaseFeed.cs','UpdateKey.cs','UpdateStage.cs','UpdateSession.cs' | ForEach-Object { Join-Path "$root\desktop" $_ }
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /warnaserror+ /platform:x64 /r:System.Net.Http.dll "/out:$work\Updates.exe" @sources "$PSScriptRoot\Updates.cs"
     if ($LASTEXITCODE) { throw 'Update harness compilation failed.' }
     & "$work\Updates.exe" $work

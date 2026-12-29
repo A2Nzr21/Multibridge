@@ -4,14 +4,21 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-sealed class ApprovedUpdate {
+// Keep this owner alive through helper acknowledgement. Before acknowledging,
+// the helper must hold LeasePath open for read with FileShare.ReadWrite (no
+// Delete) until finished. Dispose on abandonment or after that overlap begins.
+sealed class ApprovedUpdate : IDisposable {
     public readonly Release Release;
-    public readonly string Path;
+    readonly UpdateStage stage;
+    public string Path { get { return stage.Payload; } }
+    public string LeasePath { get { return stage.LeasePath; } }
 
-    internal ApprovedUpdate(Release release, string path) {
+    internal ApprovedUpdate(Release release, UpdateStage stage) {
         Release = release;
-        Path = path;
+        this.stage = stage;
     }
+
+    public void Dispose() { stage.Dispose(); }
 }
 
 // The stdout reader and feed run independently of the WebView message loop.
@@ -19,7 +26,8 @@ sealed class ApprovedUpdate {
 sealed class UpdateSession : IDisposable {
     readonly object gate = new object();
     readonly IReleaseFeed feed;
-    readonly string stage, panel;
+    readonly string updates, panel;
+    internal readonly Task StartupCleanup;
     bool idle, ready, checkedOnce, closed, failed;
     Release release, displayed;
     ApprovedUpdate staged;
@@ -30,7 +38,8 @@ sealed class UpdateSession : IDisposable {
     public UpdateSession(IReleaseFeed feed, string root, string panel) {
         this.feed = feed;
         this.panel = panel;
-        stage = Path.Combine(root, "Updates", Guid.NewGuid().ToString("N"));
+        updates = Path.Combine(root, "Updates");
+        StartupCleanup = Task.Run(() => UpdateStage.Sweep(updates));
     }
 
     public async Task MonitorAsync(TextReader output) {
@@ -85,7 +94,7 @@ sealed class UpdateSession : IDisposable {
                 displayed = null;
                 if (operation != null || staged != null) release = null;
                 StopOperation();
-                if (staged != null) Discard(staged.Path);
+                if (staged != null) staged.Dispose();
                 staged = null;
             } else if (idle && ready && displayed != null && displayed == release) {
                 if (action == "later") displayed = release = null;
@@ -147,9 +156,10 @@ sealed class UpdateSession : IDisposable {
     }
 
     async void DownloadAsync(CancellationTokenSource current, Release approved) {
-        string path = null;
+        UpdateStage stage = null;
+        bool verified = false;
         try {
-            Directory.CreateDirectory(stage);
+            stage = new UpdateStage(updates);
             var progress = new Progress(value => {
                 lock (gate) {
                     if (operation != current || value <= percent || value >= 100) return;
@@ -157,18 +167,17 @@ sealed class UpdateSession : IDisposable {
                     Notify();
                 }
             });
-            path = await feed.DownloadAsync(approved, stage, progress, current.Token).ConfigureAwait(false);
+            string path = await feed.DownloadAsync(approved, stage.Payload, progress, current.Token).ConfigureAwait(false);
+            verified = path == stage.Payload;
         } catch (Exception) { /* Never forward network or filesystem details. */ }
         lock (gate) {
-            if (operation != current) {
-                Discard(path);
-                return;
-            }
+            if (stage != null && (!verified || operation != current)) stage.Dispose();
+            if (operation != current) return;
             operation = null;
             current.Dispose();
-            failed = path == null;
+            failed = !verified;
             percent = failed ? 0 : 100;
-            if (!failed) staged = new ApprovedUpdate(approved, path);
+            if (!failed) staged = new ApprovedUpdate(approved, stage);
             Notify();
         }
     }
@@ -181,14 +190,6 @@ sealed class UpdateSession : IDisposable {
         try { old.Cancel(); }
         catch (AggregateException) { /* Still invalidated. */ }
         finally { old.Dispose(); }
-    }
-
-    void Discard(string path) {
-        try {
-            if (path != null) File.Delete(path);
-            if (closed) Directory.Delete(stage, false);
-        } catch (IOException) { /* Missing, locked or still in use. Never delete recursively. */ }
-          catch (UnauthorizedAccessException) { }
     }
 
     // The launcher may transfer ownership once, only on normal user exit.
@@ -206,7 +207,7 @@ sealed class UpdateSession : IDisposable {
             if (closed) return;
             closed = true;
             StopOperation();
-            Discard(staged == null ? null : staged.Path);
+            if (staged != null) staged.Dispose();
             staged = null;
             displayed = release = null;
             var disposable = feed as IDisposable;

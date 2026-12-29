@@ -26,6 +26,6 @@ Add-Type -Path "$PSScriptRoot\Brand.cs" -ReferencedAssemblies System.Drawing
 $zip = Join-Path $work 'app.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($Stage,$zip)
 $hash = (Get-FileHash $zip).Hash.Substring(0,24)
-$updates = "$PSScriptRoot\Release.cs", "$PSScriptRoot\ReleaseFeed.cs", "$PSScriptRoot\UpdateKey.cs", "$PSScriptRoot\UpdateSession.cs"
+$updates = "$PSScriptRoot\Release.cs", "$PSScriptRoot\ReleaseFeed.cs", "$PSScriptRoot\UpdateKey.cs", "$PSScriptRoot\UpdateStage.cs", "$PSScriptRoot\UpdateSession.cs"
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ "/out:$Output" "/win32icon:$icon" "/resource:$zip,$hash" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Net.Http.dll "/r:$core" "/r:$forms" $metadata "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Window.cs" "$PSScriptRoot\GameWindows.cs" @updates
 exit $LASTEXITCODE

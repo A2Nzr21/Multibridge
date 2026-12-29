@@ -194,24 +194,25 @@ static class Updates {
     }
 
     static async Task Downloads(string stage) {
+        Func<string> next = () => Path.Combine(stage, Guid.NewGuid().ToString("N") + ".partial");
         var fixture = new Fixture { UnknownLength = true, Json = Metadata.Insert(1, "\"body\":\"notes\\n\\u00e9\",\"id\":3400000000,\"author\":{\"name\":null},") };
         using (var feed = Feed(fixture)) {
             var release = await feed.CheckAsync(CancellationToken.None);
             Assert(release != null && fixture.Requests.Count == 4 && !fixture.Requests.Contains(Root + Exe), "metadata only");
             var progress = new Progress();
-            string path = await feed.DownloadAsync(release, stage, progress, CancellationToken.None);
+            string path = await feed.DownloadAsync(release, next(), progress, CancellationToken.None);
             Assert(File.ReadAllBytes(path).SequenceEqual(Bytes) && progress.Last == 100, "verified download");
             using (var cancel = new CancellationTokenSource()) {
                 progress.CancelOnCompletion = cancel;
                 try {
-                    await feed.DownloadAsync(release, stage, progress, cancel.Token);
+                    await feed.DownloadAsync(release, next(), progress, cancel.Token);
                     throw new Exception("completion cancellation ignored");
                 } catch (OperationCanceledException) { passed++; }
             }
             foreach (var bytes in new[] { new byte[3], new byte[2], new byte[4] }) {
                 fixture.Binary = bytes;
                 try {
-                    await feed.DownloadAsync(release, stage, null, CancellationToken.None);
+                    await feed.DownloadAsync(release, next(), null, CancellationToken.None);
                     throw new Exception("bad digest, truncated or oversize accepted");
                 } catch (InvalidDataException) { passed++; }
             }
@@ -219,7 +220,7 @@ static class Updates {
             fixture.BlockUrl = Root + Exe;
             using (var cancel = new CancellationTokenSource(200)) {
                 try {
-                    await feed.DownloadAsync(release, stage, null, cancel.Token);
+                    await feed.DownloadAsync(release, next(), null, cancel.Token);
                     throw new Exception("cancellation ignored");
                 } catch (OperationCanceledException) { Assert(fixture.Block.Reading && fixture.Block.Closed, "cancel closes body"); }
             }
@@ -233,17 +234,17 @@ static class Updates {
         public readonly TaskCompletionSource<string> Result = new TaskCompletionSource<string>();
         public CancellationToken Token;
         public IProgress<int> Progress;
-        readonly string path;
-        public Transfer(string stage) {
-            path = Path.Combine(stage, Guid.NewGuid().ToString("N") + ".partial");
+        public readonly string Payload;
+        public Transfer(string path) {
+            Payload = path;
             File.WriteAllBytes(path, Bytes);
         }
         public string Complete() {
-            Result.SetResult(path); // Deliberately succeed even after cancellation.
-            return path;
+            Result.SetResult(Payload); // Deliberately succeed even after cancellation.
+            return Payload;
         }
         public void Fail() {
-            File.Delete(path);
+            File.Delete(Payload);
             Result.SetException(new IOException("private detail"));
         }
     }
@@ -261,9 +262,9 @@ static class Updates {
             Checks++;
             return Check.Task;
         }
-        public Task<string> DownloadAsync(Release release, string stage, IProgress<int> progress, CancellationToken token) {
+        public Task<string> DownloadAsync(Release release, string path, IProgress<int> progress, CancellationToken token) {
             if (release != Offer || token.IsCancellationRequested) throw new Exception("wrong approval");
-            var transfer = new Transfer(stage) { Progress = progress, Token = token };
+            var transfer = new Transfer(path) { Progress = progress, Token = token };
             Downloads.Add(transfer);
             return transfer.Result.Task;
         }
@@ -397,7 +398,8 @@ static class Updates {
                 ApprovedUpdate result = session.TakeApprovedOnExit();
                 if (action == "exit") {
                     Assert(result.Release == feed.Offer && result.Path == path && File.Exists(path), "only exact approved release handed off");
-                    File.Delete(path);
+                    result.Dispose();
+                    Assert(!File.Exists(path), "released handoff cleans its payload");
                 } else Assert(result == null && !File.Exists(path), "abandon " + action);
                 Assert(session.TakeApprovedOnExit() == null, "no replay");
             }
@@ -413,7 +415,179 @@ static class Updates {
         }
     }
 
+    // Exit without disposing the session so the OS alone releases its handles.
+    static void Abandon(string root, string state) {
+        var feed = new FakeFeed();
+        var session = new UpdateSession(feed, root, Panel);
+        Notify(session, feed);
+        session.Handle("update");
+        if (state == "staged") {
+            feed.Downloads.Single().Complete();
+            Assert(Display(session) == "update:staged:2.0.1:100", "child staged download");
+        }
+        GC.KeepAlive(session);
+    }
+
+    static string Orphan(string root, string state) {
+        var start = new System.Diagnostics.ProcessStartInfo(typeof(Updates).Assembly.Location,
+            "\"" + root + "\" " + state) { UseShellExecute = false, CreateNoWindow = true };
+        using (var child = System.Diagnostics.Process.Start(start)) {
+            Assert(child.WaitForExit(5000) && child.ExitCode == 0, "isolated " + state + " child exited");
+        }
+        string folder = Directory.GetDirectories(Path.Combine(root, "Updates")).Single();
+        return Directory.GetFiles(folder, "*.partial").Single();
+    }
+
+    static void Launch(string root) {
+        var feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            session.SetIdle(false);
+            session.StartupCleanup.GetAwaiter().GetResult();
+            Assert(feed.Checks == 0 && session.TakeApprovedOnExit() == null, "cleanup cannot recover consent");
+        }
+    }
+
+    static void OrphanedDownloads(string stage) {
+        foreach (string state in new[] { "partial", "staged" }) {
+            string root = Path.Combine(stage, state);
+            string path = Orphan(root, state);
+            Launch(root);
+            Assert(!Directory.Exists(Path.GetDirectoryName(path)), "startup reclaims abandoned " + state);
+        }
+    }
+
+    static void LockedOrphan(string root) {
+        string path = Orphan(root, "partial");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) {
+            Launch(root);
+            Assert(File.Exists(path), "locked orphan survives cleanup");
+        }
+        Launch(root);
+        Assert(!Directory.Exists(Path.GetDirectoryName(path)), "unlocked orphan retried on later launch");
+    }
+
+    static void BoundedSweep(string root) {
+        // Keep more than one pass of genuine ownership records, without
+        // depending on the filesystem's enumeration order.
+        var locks = new List<FileStream>();
+        try {
+            for (int i = 0; i < 66; i++) {
+                using (var stage = new UpdateStage(Path.Combine(root, "Updates"))) {
+                    locks.Add(File.Open(stage.Payload, FileMode.CreateNew, FileAccess.Write, FileShare.None));
+                }
+            }
+        } finally { foreach (var file in locks) file.Dispose(); }
+        string updates = Path.Combine(root, "Updates");
+        Launch(root);
+        int remaining = Directory.GetDirectories(updates).Length;
+        Assert(remaining >= 2 && remaining < 66, "one launch limits cleanup work");
+        Launch(root);
+        Assert(Directory.GetDirectories(updates).Length < remaining, "subsequent launch continues cleanup");
+    }
+
+    static void ConcurrentHandoff(string root) {
+        var feed = new FakeFeed();
+        using (var session = new UpdateSession(feed, root, Panel)) {
+            Notify(session, feed);
+            session.Handle("update");
+            var transfer = feed.Downloads.Single();
+            Launch(root);
+            Assert(File.Exists(transfer.Payload), "live partial protected even when closed");
+            string folder = Path.GetDirectoryName(transfer.Payload);
+            try {
+                Directory.Move(folder, folder + "-moved");
+                throw new Exception("active staging directory was replaceable");
+            } catch (IOException) { passed++; }
+            string path = transfer.Complete();
+            Launch(root);
+            Assert(File.Exists(path), "concurrent launch preserves staged approval");
+            var approved = session.TakeApprovedOnExit();
+            Launch(root);
+            Assert(approved.Path == path && File.Exists(path), "approval owns lease across session disposal");
+            using (File.Open(approved.LeasePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                approved.Dispose(); // Acknowledged helper keeps the marker open after the parent exits.
+                Launch(root);
+                Assert(File.ReadAllBytes(path).SequenceEqual(Bytes), "helper retains staging without parent");
+            }
+            Launch(root);
+            Assert(!File.Exists(path), "abandoned helper staging reclaimed");
+        }
+    }
+
+    static void UnrelatedFiles(string root) {
+        string path = Orphan(root, "partial");
+        string folder = Path.GetDirectoryName(path), updates = Path.GetDirectoryName(folder);
+        string marker = Directory.GetFiles(folder).Single(file => file != path);
+        byte[] proof = File.ReadAllBytes(marker);
+        string legacy = Directory.CreateDirectory(Path.Combine(updates, Guid.NewGuid().ToString("N"))).FullName;
+        string unknown = Path.Combine(legacy, Path.GetFileName(legacy) + ".partial");
+        string loose = Path.Combine(updates, Exe);
+        string extra = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".partial");
+        foreach (string file in new[] { loose, unknown, extra }) File.WriteAllBytes(file, Bytes);
+        Launch(root);
+        Assert(File.Exists(path) && File.Exists(extra) && File.Exists(marker), "extra payload makes ownership ambiguous");
+        Assert(File.Exists(unknown) && File.Exists(loose), "unmarked and unrelated files survive");
+        File.Delete(extra);
+        File.WriteAllBytes(marker, new byte[proof.Length]);
+        Launch(root);
+        Assert(File.Exists(path) && File.Exists(marker), "invalid marker ignored");
+        File.WriteAllBytes(marker, proof);
+        File.WriteAllBytes(Path.Combine(legacy, Path.GetFileName(marker)), proof);
+        Launch(root);
+        Assert(!File.Exists(path) && File.Exists(unknown), "marker proof bound to its own directory");
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool CreateHardLink(string link, string target, IntPtr security);
+
+    static void AmbiguousLinks(string root) {
+        string path = Orphan(root, "partial");
+        string folder = Path.GetDirectoryName(path);
+        string marker = Directory.GetFiles(folder).Single(file => file != path);
+        string other = Path.Combine(root, "other");
+        foreach (string file in new[] { path, marker }) {
+            Assert(CreateHardLink(other, file, IntPtr.Zero), "temporary hard link created");
+            Launch(root);
+            Assert(File.Exists(path) && File.Exists(marker) && File.Exists(other), "multiply linked entry preserved");
+            File.Delete(other);
+        }
+        string nested = Directory.CreateDirectory(Path.Combine(folder, "unknown")).FullName;
+        File.WriteAllBytes(Path.Combine(nested, Exe), Bytes);
+        Launch(root);
+        Assert(File.Exists(Path.Combine(nested, Exe)) && File.Exists(path), "mixed directory never recursively cleaned");
+    }
+
+    static void Junctions(string root) {
+        string path = Orphan(root, "partial");
+        string folder = Path.GetDirectoryName(path);
+        foreach (string link in new[] { folder, Path.GetDirectoryName(folder), root }) {
+            string target = link + "-outside";
+            Directory.Move(link, target);
+            try {
+                var start = new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                    "/d /c mklink /J \"" + link + "\" \"" + target + "\"") {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+                };
+                using (var child = System.Diagnostics.Process.Start(start)) {
+                    Assert(child.WaitForExit(5000) && child.ExitCode == 0, "temporary junction created");
+                }
+                Launch(root);
+                Assert(File.Exists(target + path.Substring(link.Length)), "cleanup skips junction " + Path.GetFileName(link));
+            } finally {
+                if (Directory.Exists(link)) Directory.Delete(link, false);
+                Directory.Move(target, link);
+            }
+        }
+    }
+
     static async Task Run(string stage) {
+        OrphanedDownloads(stage);
+        LockedOrphan(Path.Combine(stage, "locked"));
+        BoundedSweep(Path.Combine(stage, "bounded"));
+        ConcurrentHandoff(Path.Combine(stage, "concurrent"));
+        UnrelatedFiles(Path.Combine(stage, "unrelated"));
+        AmbiguousLinks(Path.Combine(stage, "links"));
+        Junctions(Path.Combine(stage, "junctions"));
         Verifier();
         await Checks();
         await Downloads(Directory.CreateDirectory(Path.Combine(stage, "stage")).FullName);
@@ -425,6 +599,10 @@ static class Updates {
     static int Main(string[] args) {
         try {
             using (signer = new RSACng(2048)) {
+                if (args.Length == 2) {
+                    Abandon(args[0], args[1]);
+                    return 0;
+                }
                 Task run = Run(args[0]);
                 if (Task.WhenAny(run, Task.Delay(20000)).Result != run) throw new Exception("fixture timeout");
                 run.GetAwaiter().GetResult();

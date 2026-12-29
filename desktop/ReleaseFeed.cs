@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 interface IReleaseFeed {
     Task<Release> CheckAsync(CancellationToken token);
-    Task<string> DownloadAsync(Release release, string stage, IProgress<int> progress, CancellationToken token);
+    Task<string> DownloadAsync(Release release, string path, IProgress<int> progress, CancellationToken token);
 }
 
 sealed class ReleaseFeed : IReleaseFeed, IDisposable {
@@ -87,9 +87,8 @@ sealed class ReleaseFeed : IReleaseFeed, IDisposable {
         }
     }
 
-    public async Task<string> DownloadAsync(Release release, string stage, IProgress<int> progress, CancellationToken token) {
+    public async Task<string> DownloadAsync(Release release, string path, IProgress<int> progress, CancellationToken token) {
         string url = Downloads + release.Tag + "/" + Release.AssetName;
-        string path = Path.Combine(stage, Guid.NewGuid().ToString("N") + ".partial");
         using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
             token.ThrowIfCancellationRequested();
